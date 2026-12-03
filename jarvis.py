@@ -7,6 +7,7 @@ import sys
 import os
 import logging
 import signal
+import math
 import time
 import threading
 import queue
@@ -360,17 +361,19 @@ class Jarvis:
         self.logger.info("Comando recibido: %s", text)
         self._update_gui_state(status="Procesando...")
         
-        # Parsear comando
-        parsed = self.parser.parse(text)
-        if not parsed:
-            self.tts.speak("No entendí el comando. Inténtalo de nuevo.")
+        # Quitar la palabra de activación si viene incluida en la frase
+        wake_word = self.config['audio']['wake_word'].lower()
+        text = text.strip()
+        if text.lower().startswith(wake_word):
+            text = text[len(wake_word):].strip()
+        if not text:
             self._update_gui_state(status="Escuchando...")
             return
         
-        # Manejar confirmación pendiente si aplica
-        if self._pending_confirmation and parsed.action in ('search', 'open', 'close', 'system'):
-            # Tratar como respuesta de confirmación
-            confirmed = any(palabra in text.lower() for palabra in ['sí', 'si', 'claro', 'ok', 'dale', 'afirmativo', 'confirmo'])
+        # Manejar confirmación pendiente antes de interpretar el comando
+        if self._pending_confirmation:
+            respuesta = text.lower()
+            confirmed = any(palabra in respuesta.split() for palabra in ['sí', 'si', 'claro', 'ok', 'dale', 'afirmativo', 'confirmo'])
             
             if confirmed:
                 success, message = self.executor.confirm_system_action(True)
@@ -385,6 +388,13 @@ class Jarvis:
                 self.tts.speak(message)
             else:
                 self.tts.speak(f"Lo siento, {message.lower()}")
+            return
+        
+        # Parsear comando
+        parsed = self.parser.parse(text)
+        if not parsed:
+            self.tts.speak("No entendí el comando. Inténtalo de nuevo.")
+            self._update_gui_state(status="Escuchando...")
             return
         
         # Ejecutar comando

@@ -68,7 +68,7 @@ class CommandParser:
         # Patrones de sistema (apagar, reiniciar - sin suspender)
         sys_verbs = '|'.join(self.cmd_config.get('system', ['apaga', 'reinicia']))
         patterns['system'] = re.compile(
-            rf'^\s*(?:{sys_verbs})\s*$',
+            rf'^\s*(?:{sys_verbs})(?:\s+(?:el|la)\s+(?:equipo|pc|computadora|computador|máquina))?\s*$',
             re.IGNORECASE
         )
         
@@ -329,6 +329,6 @@ def create_parser() -> CommandParser:
     return CommandParser()
 
 
-def create_executor() -> CommandExecutor:
+def create_executor(tts_callback=None, shutdown_callback=None) -> CommandExecutor:
     """Función factory para crear CommandExecutor."""
-    return CommandExecutor()
+    return CommandExecutor(tts_callback=tts_callback, shutdown_callback=shutdown_callback)

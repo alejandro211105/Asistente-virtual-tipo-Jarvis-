@@ -128,10 +128,16 @@ class AudioProcessor:
             
             if not self.wake_word_detected:
                 # Verificar palabra de activación
-                if self.config.wake_word.lower() in text:
+                wake = self.config.wake_word.lower()
+                if wake in text:
                     self.wake_word_detected = True
                     self.logger.info("Palabra de activación detectada!")
                     self.on_wake_word()
+                    # Si la misma frase trae el comando, procesarlo de inmediato
+                    resto = text.split(wake, 1)[1].strip()
+                    if resto:
+                        self.wake_word_detected = False
+                        self.on_command(resto)
             else:
                 # Procesar comando después de palabra de activación
                 self.wake_word_detected = False

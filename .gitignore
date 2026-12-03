@@ -63,3 +63,6 @@ dist/
 
 # Environment variables
 .env
+.venv-build/
+_out.txt
+_err.txt
