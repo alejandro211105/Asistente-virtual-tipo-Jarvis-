@@ -25,6 +25,8 @@ apps:
   # Development
   vscode: "C:\\Users\\%USERNAME%\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
   pycharm: "C:\\Program Files\\JetBrains\\PyCharm Community Edition\\bin\\pycharm64.exe"
+  opencode: "C:\\Users\\%USERNAME%\\AppData\\Local\\Programs\\opencode\\opencode.exe"
+  rust: "C:\\Users\\%USERNAME%\\.cargo\\bin\\rustc.exe"
   
   # Games/Launchers
   steam: "C:\\Program Files (x86)\\Steam\\steam.exe"
@@ -77,7 +79,11 @@ commands:
   system:
     - "apaga"
     - "reinicia"
-    - "suspende"
+  self:
+    - "cierra jarvis"
+    - "apaga jarvis"
+    - "termina jarvis"
+    - "desactiva jarvis"
 
 # Logging
 logging:

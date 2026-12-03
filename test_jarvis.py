@@ -21,9 +21,18 @@ def test_config():
     assert 'audio' in config
     assert 'apps' in config
     assert 'web' in config
-    print("✓ Config loaded successfully")
+    assert 'commands' in config
+    print("[OK] Config loaded successfully")
     print(f"  Wake word: {config['audio']['wake_word']}")
     print(f"  Apps configured: {len(config['apps'])}")
+    
+    # Check required apps
+    required_apps = ['brave', 'steam', 'rust', 'minecraft', 'vscode', 'opencode']
+    for app in required_apps:
+        if app in config['apps']:
+            print(f"  [OK] {app}: {config['apps'][app]}")
+        else:
+            print(f"  [MISSING] {app}: MISSING")
     return True
 
 
@@ -39,7 +48,7 @@ def test_apps():
     # Test is_running
     print(f"  Explorer running: {launcher.is_running('explorer')}")
     
-    print("✓ App launcher working")
+    print("[OK] App launcher working")
     return True
 
 
@@ -49,7 +58,7 @@ def test_web():
     web = create_web_search()
     
     # Test URL building
-    print("✓ Web search initialized")
+    print("[OK] Web search initialized")
     print(f"  Default engine: {web.default_engine}")
     print(f"  Engines: {list(web.search_engines.keys())}")
     return True
@@ -62,24 +71,37 @@ def test_commands():
     executor = create_executor()
     
     test_commands = [
-        "abre brave y entra en youtube",
-        "abre bloc de notas",
-        "busca en google python tutorial",
-        "busca youtube música relajante",
-        "youtube gatos graciosos",
-        "cierra notepad",
-        "apaga",
+        ("abre brave y entra en youtube", 'open', 'brave', 'youtube'),
+        ("abre bloc de notas", 'open', 'bloc de notas', ''),
+        ("abre opencode", 'open', 'opencode', ''),
+        ("busca en google python tutorial", 'search', 'python tutorial', 'google'),
+        ("busca en youtube música relajante", 'search', 'música relajante', 'youtube'),
+        ("youtube gatos graciosos", 'youtube', 'gatos graciosos', ''),
+        ("cierra notepad", 'close', 'notepad', ''),
+        ("apaga", 'system', 'apaga', ''),
+        ("reinicia", 'system', 'reinicia', ''),
+        ("cierra jarvis", 'self', 'close', ''),
+        ("apaga jarvis", 'self', 'close', ''),
     ]
     
-    for cmd_text in test_commands:
+    all_passed = True
+    for cmd_text, expected_action, expected_target, expected_args in test_commands:
         parsed = parser.parse(cmd_text)
         if parsed:
-            print(f"  '{cmd_text}' -> {parsed.action}: {parsed.target} (args: '{parsed.args}')")
+            ok = (parsed.action == expected_action and 
+                  expected_target in parsed.target and
+                  (not expected_args or expected_args in parsed.args))
+            status = "[OK]" if ok else "[FAIL]"
+            print(f"  {status} '{cmd_text}' -> {parsed.action}: {parsed.target} (args: '{parsed.args}')")
+            if not ok:
+                all_passed = False
         else:
-            print(f"  '{cmd_text}' -> NOT RECOGNIZED")
+            print(f"  [FAIL] '{cmd_text}' -> NOT RECOGNIZED")
+            all_passed = False
     
-    print("✓ Command parser working")
-    return True
+    if all_passed:
+        print("[OK] Command parser working")
+    return all_passed
 
 
 def test_tts():
@@ -88,13 +110,53 @@ def test_tts():
     tts = create_tts()
     
     if tts.engine:
-        print("✓ TTS engine initialized")
+        print("[OK] TTS engine initialized")
         voices = tts.list_voices()
         print(f"  Available voices: {len(voices)}")
+        
+        # Test male voice detection
+        male_idx, male_id = tts.find_male_voice()
+        if male_idx is not None:
+            print(f"  Male voice found: index={male_idx}, id={male_id}")
+        else:
+            print("  [WARN] No male voice detected (will use default)")
     else:
-        print("⚠ TTS engine not available")
+        print("[WARN] TTS engine not available")
     
     return True
+
+
+def test_no_sensitive_data():
+    """Verify no sensitive data in config or code."""
+    print("\nTesting for sensitive data...")
+    import os
+    
+    # Check config.yaml for real paths with actual usernames
+    config = load_config()
+    issues = []
+    
+    # Check apps for non-expanded env vars that might leak info
+    for app, path in config.get('apps', {}).items():
+        if '%USERNAME%' not in path and 'C:\\Users\\' in path and not os.path.expandvars(path) == path:
+            # Check if it contains a real username (not env var)
+            if 'Alejandro' in path or 'alejandro' in path:
+                issues.append(f"App {app} has hardcoded username in path: {path}")
+    
+    # Check for API keys, tokens, passwords
+    sensitive_patterns = ['api_key', 'apikey', 'token', 'password', 'secret', 'key=']
+    config_str = str(config).lower()
+    for pattern in sensitive_patterns:
+        if pattern in config_str:
+            issues.append(f"Potential sensitive data pattern found: {pattern}")
+    
+    if issues:
+        print("[FAIL] Sensitive data issues found:")
+        for issue in issues:
+            print(f"  - {issue}")
+        return False
+    else:
+        print("[OK] No sensitive data detected")
+        return True
 
 
 def main():
@@ -104,22 +166,27 @@ def main():
     print("=" * 50)
     
     tests = [
-        test_config,
-        test_apps,
-        test_web,
-        test_commands,
-        test_tts,
+        ("Config", test_config),
+        ("App Launcher", test_apps),
+        ("Web Search", test_web),
+        ("Command Parser", test_commands),
+        ("TTS", test_tts),
+        ("Security Check", test_no_sensitive_data),
     ]
     
     passed = 0
     failed = 0
     
-    for test in tests:
+    for name, test in tests:
         try:
-            test()
-            passed += 1
+            result = test()
+            if result:
+                passed += 1
+            else:
+                failed += 1
+                print(f"[FAIL] {name} FAILED")
         except Exception as e:
-            print(f"✗ {test.__name__} FAILED: {e}")
+            print(f"[FAIL] {name} FAILED: {e}")
             failed += 1
     
     print("\n" + "=" * 50)

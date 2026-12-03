@@ -3,7 +3,9 @@ Command parsing and execution module.
 """
 import re
 import logging
-from typing import Optional, Tuple, List
+import subprocess
+import threading
+from typing import Optional, Tuple, List, Callable
 from dataclasses import dataclass
 
 from .config import load_config
@@ -63,10 +65,17 @@ class CommandParser:
             re.IGNORECASE
         )
         
-        # System patterns
-        sys_verbs = '|'.join(self.cmd_config.get('system', ['apaga', 'reinicia', 'suspende']))
+        # System patterns (shutdown, restart - no suspend)
+        sys_verbs = '|'.join(self.cmd_config.get('system', ['apaga', 'reinicia']))
         patterns['system'] = re.compile(
             rf'^\s*(?:{sys_verbs})\s*$',
+            re.IGNORECASE
+        )
+        
+        # Self patterns (close jarvis)
+        self_verbs = '|'.join(self.cmd_config.get('self', ['cierra jarvis', 'apaga jarvis', 'termina jarvis', 'desactiva jarvis']))
+        patterns['self'] = re.compile(
+            rf'^\s*(?:{self_verbs})\s*$',
             re.IGNORECASE
         )
         
@@ -84,6 +93,15 @@ class CommandParser:
         """
         text = text.strip().lower()
         self.logger.debug("Parsing command: %s", text)
+        
+        # Try self (close jarvis)
+        match = self.patterns['self'].match(text)
+        if match:
+            return ParsedCommand(
+                action='self',
+                target='close',
+                raw=text
+            )
         
         # Try open with "y entra en" (e.g., "abre brave y entra en youtube")
         match = self.patterns['open'].match(text)
@@ -132,7 +150,7 @@ class CommandParser:
         # Try system
         match = self.patterns['system'].match(text)
         if match:
-            action = text.split()[0]  # apaga, reinicia, suspende
+            action = text.split()[0]  # apaga, reinicia
             return ParsedCommand(
                 action='system',
                 target=action,
@@ -146,10 +164,13 @@ class CommandParser:
 class CommandExecutor:
     """Executes parsed commands."""
     
-    def __init__(self):
+    def __init__(self, tts_callback: Callable[[str], None] = None, shutdown_callback: Callable[[], None] = None):
         self.launcher = AppLauncher()
         self.web = WebSearch()
         self.logger = logging.getLogger(__name__)
+        self.tts_callback = tts_callback
+        self.shutdown_callback = shutdown_callback
+        self._pending_confirmation = None  # For system command confirmation
     
     def execute(self, cmd: ParsedCommand) -> Tuple[bool, str]:
         """
@@ -171,12 +192,27 @@ class CommandExecutor:
                 return self._execute_close(cmd)
             elif cmd.action == 'system':
                 return self._execute_system(cmd)
+            elif cmd.action == 'self':
+                return self._execute_self(cmd)
             else:
                 return False, f"Acción desconocida: {cmd.action}"
                 
         except Exception as e:
             self.logger.error("Error executing command: %s", e)
             return False, f"Error: {str(e)}"
+    
+    def confirm_system_action(self, confirmed: bool) -> Tuple[bool, str]:
+        """Handle user confirmation for system actions."""
+        if not self._pending_confirmation:
+            return False, "No hay acción pendiente de confirmación"
+        
+        action = self._pending_confirmation
+        self._pending_confirmation = None
+        
+        if confirmed:
+            return self._do_system_action(action)
+        else:
+            return True, "Acción cancelada"
     
     def _execute_open(self, cmd: ParsedCommand) -> Tuple[bool, str]:
         """Execute open command."""
@@ -233,28 +269,56 @@ class CommandExecutor:
         return False, f"No se encontró {app} en ejecución"
     
     def _execute_system(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """Execute system command."""
+        """Execute system command with voice confirmation."""
         action = cmd.target
         
-        import subprocess
+        # Map Spanish to internal action
+        action_map = {
+            'apaga': 'shutdown',
+            'apagar': 'shutdown',
+            'reinicia': 'restart',
+            'reiniciar': 'restart',
+        }
         
+        internal_action = action_map.get(action)
+        if not internal_action:
+            return False, f"Comando de sistema desconocido: {action}"
+        
+        # Ask for confirmation via TTS
+        action_text = "apagar el equipo" if internal_action == 'shutdown' else "reiniciar el equipo"
+        confirmation_msg = f"¿Seguro que quiere {action_text}?"
+        
+        # Store pending confirmation
+        self._pending_confirmation = internal_action
+        
+        # Speak confirmation request (male voice)
+        if self.tts_callback:
+            self.tts_callback(confirmation_msg)
+        
+        return True, confirmation_msg
+    
+    def _do_system_action(self, action: str) -> Tuple[bool, str]:
+        """Actually execute the system action after confirmation."""
         commands = {
-            'apaga': ['shutdown', '/s', '/t', '10'],
-            'apagar': ['shutdown', '/s', '/t', '10'],
-            'reinicia': ['shutdown', '/r', '/t', '10'],
-            'reiniciar': ['shutdown', '/r', '/t', '10'],
-            'suspende': ['rundll32.exe', 'powrprof.dll,SetSuspendState', '0,1,0'],
-            'suspender': ['rundll32.exe', 'powrprof.dll,SetSuspendState', '0,1,0'],
+            'shutdown': ['shutdown', '/s', '/t', '10'],
+            'restart': ['shutdown', '/r', '/t', '10'],
         }
         
         if action in commands:
             try:
                 subprocess.Popen(commands[action])
-                return True, f"Ejecutando: {action} en 10 segundos"
+                action_text = "apagando" if action == 'shutdown' else "reiniciando"
+                return True, f"{action_text.capitalize()} el equipo en 10 segundos"
             except Exception as e:
                 return False, f"Error: {e}"
         
-        return False, f"Comando de sistema desconocido: {action}"
+        return False, f"Acción de sistema desconocida: {action}"
+    
+    def _execute_self(self, cmd: ParsedCommand) -> Tuple[bool, str]:
+        """Execute self command (close Jarvis)."""
+        if self.shutdown_callback:
+            self.shutdown_callback()
+        return True, "Cerrando Jarvis"
     
     def _is_browser(self, app_name: str) -> bool:
         """Check if app is a web browser."""

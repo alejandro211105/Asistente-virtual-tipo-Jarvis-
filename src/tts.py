@@ -129,6 +129,42 @@ class TTS:
                 self.logger.info("Voice %d: %s (%s)", i, voice.name, voice.id)
             return voices
         return []
+    
+    def find_male_voice(self):
+        """Find a male voice if available."""
+        if self.engine:
+            voices = self.engine.getProperty('voices')
+            for i, voice in enumerate(voices):
+                # Check for male voice indicators
+                name_lower = voice.name.lower()
+                if any(keyword in name_lower for keyword in ['male', 'hombre', 'david', 'mark', 'richard', 'george']):
+                    return i, voice.id
+            # Fallback: return first voice
+            if voices:
+                return 0, voices[0].id
+        return None, None
+    
+    def speak_male(self, text: str, blocking: bool = False) -> bool:
+        """Speak with male voice (for confirmations)."""
+        if not self.engine:
+            return False
+        
+        # Save current voice
+        current_voice = self.engine.getProperty('voice')
+        
+        # Find and set male voice
+        male_index, male_voice_id = self.find_male_voice()
+        if male_voice_id:
+            self.engine.setProperty('voice', male_voice_id)
+        
+        # Speak
+        result = self.speak(text, blocking)
+        
+        # Restore original voice
+        if current_voice:
+            self.engine.setProperty('voice', current_voice)
+        
+        return result
 
 
 def create_tts() -> TTS:

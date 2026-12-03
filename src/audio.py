@@ -6,6 +6,7 @@ import threading
 import queue
 import time
 import logging
+import audioop
 from typing import Optional, Callable
 from dataclasses import dataclass
 
@@ -21,20 +22,30 @@ class AudioConfig:
     language: str
 
 
+@dataclass
+class AudioLevel:
+    """Represents current audio level for visualization."""
+    rms: float
+    timestamp: float
+
+
 class AudioProcessor:
     """Handles audio capture, wake word detection, and speech recognition."""
     
     def __init__(self, config: AudioConfig, on_wake_word: Callable[[], None], 
-                 on_command: Callable[[str], None]):
+                 on_command: Callable[[str], None],
+                 on_audio_level: Callable[[AudioLevel], None] = None):
         self.config = config
         self.on_wake_word = on_wake_word
         self.on_command = on_command
+        self.on_audio_level = on_audio_level
         self.recognizer = sr.Recognizer()
         self.microphone = sr.Microphone(sample_rate=config.sample_rate, chunk_size=config.chunk_size)
         self.is_listening = False
         self.wake_word_detected = False
         self.audio_queue = queue.Queue()
         self.logger = logging.getLogger(__name__)
+        self._last_audio_level = 0.0
         
         # Adjust for ambient noise
         with self.microphone as source:
@@ -62,6 +73,9 @@ class AudioProcessor:
                 with self.microphone as source:
                     audio = self.recognizer.listen(source, timeout=1, phrase_time_limit=5)
                 
+                # Calculate audio level for visualization
+                self._calculate_audio_level(audio)
+                
                 # Process audio in background
                 threading.Thread(
                     target=self._process_audio, 
@@ -70,10 +84,28 @@ class AudioProcessor:
                 ).start()
                 
             except sr.WaitTimeoutError:
+                # Emit silence level during timeout
+                if self.on_audio_level:
+                    self.on_audio_level(AudioLevel(rms=0.0, timestamp=time.time()))
                 continue
             except Exception as e:
                 self.logger.error("Error in listen loop: %s", e)
                 time.sleep(0.5)
+    
+    def _calculate_audio_level(self, audio: sr.AudioData):
+        """Calculate RMS audio level for visualization."""
+        try:
+            # Get raw audio data
+            raw_data = audio.get_raw_data()
+            # Calculate RMS (Root Mean Square) - normalized to 0-1 range
+            rms = audioop.rms(raw_data, 2) / 32768.0  # 16-bit audio
+            self._last_audio_level = min(rms * 10, 1.0)  # Scale and clamp
+            
+            # Emit audio level for GUI
+            if self.on_audio_level:
+                self.on_audio_level(AudioLevel(rms=self._last_audio_level, timestamp=time.time()))
+        except Exception:
+            pass
     
     def _process_audio(self, audio: sr.AudioData):
         """Process captured audio for wake word or command."""
