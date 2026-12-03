@@ -47,6 +47,14 @@ class AppLauncher:
         """
         app_name_lower = app_name.lower()
         
+        # Resolver nombres parciales (p. ej. "bra" -> "brave")
+        if app_name_lower not in self.apps:
+            for key in self.apps:
+                if len(app_name_lower) >= 3 and (key.startswith(app_name_lower) or app_name_lower.startswith(key)):
+                    self.logger.info("App '%s' interpretada como '%s'", app_name, key)
+                    app_name_lower = key
+                    break
+        
         # Verificar apps configuradas primero
         if app_name_lower in self.apps:
             return self._launch_configured_app(app_name_lower, args)

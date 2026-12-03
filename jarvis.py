@@ -109,7 +109,8 @@ class Jarvis:
         self.audio_processor = create_audio_processor(
             on_wake_word=self._on_wake_word,
             on_command=self._on_command,
-            on_audio_level=self._on_audio_level
+            on_audio_level=self._on_audio_level,
+            is_busy=lambda: self.tts.is_speaking
         )
         self.audio_processor.start_listening()
         
@@ -140,7 +141,8 @@ class Jarvis:
             self.root = tk.Tk()
             self.root.title("Jarvis")
             self.root.geometry("400x400")
-            self.root.resizable(False, False)
+            self.root.minsize(250, 250)
+            self.root.resizable(True, True)
             self.root.configure(bg='#1a1a2e')
             self.root.attributes('-topmost', True)  # Permanecer en primer plano
             
@@ -150,15 +152,13 @@ class Jarvis:
             y = (self.root.winfo_screenheight() // 2) - 200
             self.root.geometry(f'400x400+{x}+{y}')
             
-            # Canvas para visualización
+            # Canvas para visualización (se adapta al tamaño de la ventana)
             self.canvas = tk.Canvas(
                 self.root, 
-                width=400, 
-                height=350, 
                 bg='#1a1a2e', 
                 highlightthickness=0
             )
-            self.canvas.pack(pady=10)
+            self.canvas.pack(fill='both', expand=True, padx=0, pady=(10, 0))
             
             # Etiqueta de estado
             self.status_var = tk.StringVar(value="Escuchando...")
@@ -174,9 +174,6 @@ class Jarvis:
             # Variables de animación
             self._animation_running = True
             self._wave_phase = 0
-            self._base_radius = 80
-            self._max_wave_radius = 40
-            self._num_waves = 5
             
             # Iniciar bucle de animación
             self._animate()
@@ -191,14 +188,13 @@ class Jarvis:
             self.logger.error("Error GUI: %s", e)
     
     def _animate(self):
-        """Bucle de animación para visualización de audio."""
+        """Bucle de dibujo: únicamente la J, adaptada al tamaño de la ventana."""
         if not self._animation_running or not hasattr(self, 'canvas'):
             return
         
         try:
             # Obtener estado actual hilo-safe
             with self.state_lock:
-                audio_level = self.gui_state.audio_level
                 status = self.gui_state.status
                 wake_active = self.gui_state.wake_word_active
             
@@ -209,82 +205,37 @@ class Jarvis:
             # Limpiar canvas
             self.canvas.delete("all")
             
-            center_x, center_y = 200, 175
+            width = max(self.canvas.winfo_width(), 1)
+            height = max(self.canvas.winfo_height(), 1)
+            center_x, center_y = width / 2, height / 2
             
             # Color según estado
             if wake_active:
-                base_color = '#ff6b6b'  # Rojo cuando detectada palabra de activación
-                wave_color = '#ff4444'
+                color = '#ff6b6b'  # Rojo cuando detectada palabra de activación
             elif self._pending_confirmation:
-                base_color = '#ffaa00'  # Naranja para confirmación
-                wave_color = '#ff8800'
+                color = '#ffaa00'  # Naranja para confirmación
             elif status == "Hablando":
-                base_color = '#00ff88'  # Verde cuando hablando
-                wave_color = '#00cc66'
+                color = '#00ff88'  # Verde cuando hablando
             else:
-                base_color = '#00d4ff'  # Azul por defecto
-                wave_color = '#0099cc'
+                color = '#00d4ff'  # Azul por defecto
             
-            # Animar ondas basadas en nivel de audio
-            self._wave_phase += 0.15
-            
-            for i in range(self._num_waves):
-                # Calcular radio de onda con desfase de fase
-                wave_offset = (i / self._num_waves) * 2 * math.pi
-                radius = self._base_radius + math.sin(self._wave_phase + wave_offset) * self._max_wave_radius * max(audio_level, 0.1)
-                
-                # Nivel de audio afecta amplitud
-                if audio_level > 0.05:
-                    radius += audio_level * self._max_wave_radius * 2
-                
-                # Efecto alfa/desvanecimiento para ondas externas
-                alpha_factor = 1.0 - (i / self._num_waves) * 0.7
-                
-                # Color de onda
-                color_intensity = int(255 * alpha_factor * 0.5 + 50)
-                wave_hex = f'#{color_intensity:02x}{color_intensity//3:02x}{color_intensity//2:02x}'
-                
-                self.canvas.create_oval(
-                    center_x - radius, center_y - radius,
-                    center_x + radius, center_y + radius,
-                    outline=wave_hex if i % 2 == 0 else wave_color,
-                    width=2 if i == 0 else 1,
-                    dash=(4, 4) if i > 0 else None
-                )
-            
-            # Dibujar círculo central
-            inner_radius = self._base_radius // 2
-            if audio_level > 0.1:
-                inner_radius += int(audio_level * 20)
-            
-            # Pulsación central
-            pulse = math.sin(self._wave_phase * 2) * 5
-            inner_radius += int(pulse)
-            
-            self.canvas.create_oval(
-                center_x - inner_radius, center_y - inner_radius,
-                center_x + inner_radius, center_y + inner_radius,
-                fill=base_color,
-                outline='#ffffff',
-                width=3
-            )
-            
-            # Dibujar "J" en centro
+            # Tamaño de la J proporcional al lado menor de la ventana
+            size = int(min(width, height) * 0.45)
             self.canvas.create_text(
                 center_x, center_y,
                 text="J",
-                font=('Segoe UI', 48, 'bold'),
-                fill='#1a1a2e'
+                font=('Segoe UI', size, 'bold'),
+                fill=color
             )
             
-            # Programar siguiente frame (~30 FPS para bajo CPU)
+            # Programar siguiente frame (~20 FPS para bajo CPU)
             if self._animation_running:
-                self.root.after(33, self._animate)
+                self.root.after(50, self._animate)
                 
         except Exception as e:
             self.logger.error("Error animación: %s", e)
             if self._animation_running:
-                self.root.after(33, self._animate)
+                self.root.after(50, self._animate)
     
     def _run_gui(self):
         """Esperar a que el hilo GUI termine."""

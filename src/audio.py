@@ -35,7 +35,8 @@ class AudioProcessor:
     
     def __init__(self, config: AudioConfig, on_wake_word: Callable[[], None], 
                  on_command: Callable[[str], None],
-                 on_audio_level: Callable[[AudioLevel], None] = None):
+                 on_audio_level: Callable[[AudioLevel], None] = None,
+                 is_busy: Callable[[], bool] = None):
         """Inicializar el procesador de audio.
         
         Args:
@@ -43,16 +44,19 @@ class AudioProcessor:
             on_wake_word: Callback cuando se detecta la palabra de activación
             on_command: Callback cuando se reconoce un comando después de la palabra de activación
             on_audio_level: Callback opcional para actualizar el nivel de audio (para visualización GUI)
+            is_busy: Callback opcional; si devuelve True se ignora el audio capturado
         """
         self.config = config
         self.on_wake_word = on_wake_word
         self.on_command = on_command
         self.on_audio_level = on_audio_level
+        self.is_busy = is_busy or (lambda: False)
         self.recognizer = sr.Recognizer()
+        self.recognizer.dynamic_energy_threshold = True
         self.microphone = sr.Microphone(sample_rate=config.sample_rate, chunk_size=config.chunk_size)
         self.is_listening = False
         self.wake_word_detected = False
-        self.audio_queue = queue.Queue()
+        self.audio_queue = queue.Queue(maxsize=3)
         self.logger = logging.getLogger(__name__)
         self._last_audio_level = 0.0
         
@@ -66,11 +70,17 @@ class AudioProcessor:
         self.is_listening = True
         self.listen_thread = threading.Thread(target=self._listen_loop, daemon=True)
         self.listen_thread.start()
+        self.process_thread = threading.Thread(target=self._process_loop, daemon=True)
+        self.process_thread.start()
         self.logger.info("Inicio de escucha de palabra de activación: '%s'", self.config.wake_word)
     
     def stop_listening(self):
         """Detener el hilo de escucha."""
         self.is_listening = False
+        try:
+            self.audio_queue.put_nowait(None)
+        except queue.Full:
+            pass
         if hasattr(self, 'listen_thread'):
             self.listen_thread.join(timeout=2)
         self.logger.info("Detención de escucha")
@@ -80,17 +90,24 @@ class AudioProcessor:
         while self.is_listening:
             try:
                 with self.microphone as source:
-                    audio = self.recognizer.listen(source, timeout=1, phrase_time_limit=5)
+                    audio = self.recognizer.listen(source, timeout=2, phrase_time_limit=8)
                 
                 # Calcular nivel de audio para visualización
                 self._calculate_audio_level(audio)
                 
-                # Procesar audio en hilo separado
-                threading.Thread(
-                    target=self._process_audio, 
-                    args=(audio,), 
-                    daemon=True
-                ).start()
+                # Encolar para procesamiento secuencial (evita reconocimientos solapados)
+                try:
+                    self.audio_queue.put_nowait(audio)
+                except queue.Full:
+                    # Descartar el audio más viejo y encolar el nuevo
+                    try:
+                        self.audio_queue.get_nowait()
+                    except queue.Empty:
+                        pass
+                    try:
+                        self.audio_queue.put_nowait(audio)
+                    except queue.Full:
+                        pass
                 
             except sr.WaitTimeoutError:
                 # Emitir nivel de silencio durante timeout
@@ -100,6 +117,26 @@ class AudioProcessor:
             except Exception as e:
                 self.logger.error("Error en bucle de escucha: %s", e)
                 time.sleep(0.5)
+    
+    def _process_loop(self):
+        """Procesa el audio de uno en uno, sin solapar reconocimientos."""
+        while self.is_listening:
+            try:
+                audio = self.audio_queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            
+            if audio is None:
+                break
+            
+            # Ignorar lo capturado mientras Jarvis habla (evita bucles)
+            try:
+                if self.is_busy():
+                    continue
+            except Exception:
+                pass
+            
+            self._process_audio(audio)
     
     def _calculate_audio_level(self, audio: sr.AudioData):
         """Calcular el nivel RMS de audio para visualización.
@@ -154,7 +191,8 @@ class AudioProcessor:
 
 def create_audio_processor(on_wake_word: Callable[[], None], 
                           on_command: Callable[[str], None],
-                          on_audio_level: Callable[[AudioLevel], None] = None) -> AudioProcessor:
+                          on_audio_level: Callable[[AudioLevel], None] = None,
+                          is_busy: Callable[[], bool] = None) -> AudioProcessor:
     """Función factory para crear AudioProcessor desde config."""
     config_data = load_config()
     audio_config = AudioConfig(
@@ -164,4 +202,4 @@ def create_audio_processor(on_wake_word: Callable[[], None],
         chunk_size=config_data['audio']['chunk_size'],
         language=config_data['audio']['language']
     )
-    return AudioProcessor(audio_config, on_wake_word, on_command, on_audio_level)
+    return AudioProcessor(audio_config, on_wake_word, on_command, on_audio_level, is_busy)

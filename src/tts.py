@@ -11,7 +11,7 @@ from .config import load_config
 
 
 class TTS:
-    """Motor de text-to-speech envolvente."""
+    """Motor de text-to-speech envolvente con un único hilo de salida."""
     
     def __init__(self):
         self.config = load_config()
@@ -20,7 +20,11 @@ class TTS:
         self.speech_queue = queue.Queue()
         self.is_speaking = False
         self.logger = logging.getLogger(__name__)
+        self._lock = threading.Lock()          # Serializa el uso del motor
+        self._running = True
         self._init_engine()
+        self._worker = threading.Thread(target=self._speech_loop, daemon=True)
+        self._worker.start()
     
     def _init_engine(self):
         """Inicializar el motor TTS."""
@@ -55,7 +59,7 @@ class TTS:
             blocking: Si True, esperar hasta terminar
             
         Returns:
-            True si encolado/ hablado exitosamente
+            True si encolado/hablado exitosamente
         """
         if not self.engine:
             self.logger.warning("Motor TTS no disponible")
@@ -65,49 +69,56 @@ class TTS:
             self._speak_blocking(text)
         else:
             self.speech_queue.put(text)
-            if not self.is_speaking:
-                self._start_speech_thread()
         
         return True
     
     def _speak_blocking(self, text: str):
         """Hablar texto y esperar completación."""
-        try:
-            self.engine.say(text)
-            self.engine.runAndWait()
-        except Exception as e:
-            self.logger.error("Error TTS: %s", e)
-    
-    def _start_speech_thread(self):
-        """Iniciar hilo background para habla."""
-        self.is_speaking = True
-        thread = threading.Thread(target=self._speech_loop, daemon=True)
-        thread.start()
-    
-    def _speech_loop(self):
-        """Procesar cola de speech."""
-        while not self.speech_queue.empty():
+        with self._lock:
+            self.is_speaking = True
             try:
-                text = self.speech_queue.get(timeout=0.1)
                 self.engine.say(text)
                 self.engine.runAndWait()
-            except queue.Empty:
-                break
             except Exception as e:
-                self.logger.error("Error en hilo speech: %s", e)
-        
-        self.is_speaking = False
+                self.logger.error("Error TTS: %s", e)
+            finally:
+                self.is_speaking = False
+    
+    def _speech_loop(self):
+        """Hilo único que procesa la cola de speech."""
+        while self._running:
+            try:
+                text = self.speech_queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            
+            if text is None:
+                break
+            
+            with self._lock:
+                self.is_speaking = True
+                try:
+                    self.engine.say(text)
+                    self.engine.runAndWait()
+                except Exception as e:
+                    self.logger.error("Error en hilo speech: %s", e)
+                finally:
+                    self.is_speaking = False
     
     def stop(self):
-        """Detener habla actual."""
+        """Detener habla actual y vaciar la cola."""
+        self._running = False
         if self.engine:
-            self.engine.stop()
-            # Limpiar cola
+            try:
+                self.engine.stop()
+            except Exception:
+                pass
             while not self.speech_queue.empty():
                 try:
-                    self.speich_queue.get_nowait()
+                    self.speech_queue.get_nowait()
                 except Exception:
                     break
+            self.speech_queue.put(None)
             self.is_speaking = False
     
     def set_rate(self, rate: int):
@@ -156,22 +167,33 @@ class TTS:
         if not self.engine:
             return False
         
-        # Guardar voz actual
-        current_voice = self.engine.getProperty('voice')
+        # Sin bloqueo: usar la cola normal
+        if not blocking:
+            return self.speak(text, blocking=False)
         
-        # Buscar y configurar voz masculina
-        male_index, male_voice_id = self.find_male_voice()
-        if male_voice_id:
-            self.engine.setProperty('voice', male_voice_id)
+        # Con bloqueo: cambiar voz y hablar bajo el mismo candado
+        with self._lock:
+            current_voice = None
+            self.is_speaking = True
+            try:
+                current_voice = self.engine.getProperty('voice')
+                male_index, male_voice_id = self.find_male_voice()
+                if male_voice_id:
+                    self.engine.setProperty('voice', male_voice_id)
+                
+                self.engine.say(text)
+                self.engine.runAndWait()
+            except Exception as e:
+                self.logger.error("Error TTS: %s", e)
+            finally:
+                if current_voice:
+                    try:
+                        self.engine.setProperty('voice', current_voice)
+                    except Exception:
+                        pass
+                self.is_speaking = False
         
-        # Hablar
-        result = self.speak(text, blocking)
-        
-        # Restaurar voz original
-        if current_voice:
-            self.engine.setProperty('voice', current_voice)
-        
-        return result
+        return True
 
 
 def create_tts() -> TTS:
