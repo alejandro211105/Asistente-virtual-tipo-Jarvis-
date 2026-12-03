@@ -55,6 +55,7 @@ class Jarvis:
         self.state_lock = threading.Lock()
         self._pending_confirmation = False
         self._confirmation_action = None
+        self._stopped = False
         
         # Configurar manejadores de señal
         signal.signal(signal.SIGINT, self._signal_handler)
@@ -74,10 +75,26 @@ class Jarvis:
         )
         console_handler.setFormatter(console_format)
         
+        handlers = [console_handler]
+        
+        # En el .exe (sin consola) guardar registro en %LOCALAPPDATA%\Jarvis\jarvis.log
+        if getattr(sys, 'frozen', False):
+            try:
+                log_dir = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Jarvis'
+                log_dir.mkdir(parents=True, exist_ok=True)
+                file_handler = logging.FileHandler(log_dir / 'jarvis.log', encoding='utf-8')
+                file_handler.setLevel(logging.INFO)
+                file_handler.setFormatter(logging.Formatter(
+                    '%(asctime)s | %(levelname)-8s | %(message)s'
+                ))
+                handlers.append(file_handler)
+            except Exception:
+                pass
+        
         # Root logger
         root_logger = logging.getLogger()
         root_logger.setLevel(level)
-        root_logger.handlers = [console_handler]  # Reemplazar handlers
+        root_logger.handlers = handlers  # Reemplazar handlers
         
         # Reducir ruido de bibliotecas
         logging.getLogger('speech_recognition').setLevel(logging.ERROR)
@@ -101,10 +118,6 @@ class Jarvis:
         # Iniciar GUI en hilo principal (necesario para tkinter)
         self._start_gui()
         
-        # Hablar mensaje de inicio
-        wake_word = self.config['audio']['wake_word'].capitalize()
-        self.tts.speak(f"{wake_word} activado. Di {wake_word} seguido de tu comando.")
-        
         # Crear y start procesador de audio con callback de nivel de audio
         self.audio_processor = create_audio_processor(
             on_wake_word=self._on_wake_word,
@@ -113,6 +126,10 @@ class Jarvis:
             is_busy=lambda: self.tts.is_speaking
         )
         self.audio_processor.start_listening()
+        
+        # Hablar mensaje de inicio después de calibrar el micrófono
+        wake_word = self.config['audio']['wake_word'].capitalize()
+        self.tts.speak(f"{wake_word} activado. Di {wake_word} seguido de tu comando.")
         
         self.logger.info("Jarvis está escuchando... Di '%s' para activar.", wake_word)
         
@@ -243,13 +260,30 @@ class Jarvis:
             self.gui_thread.join()
     
     def _on_gui_close(self):
-        """Manejar cierre de ventana GUI."""
+        """Manejar cierre de ventana GUI sin bloquear la interfaz."""
         self.logger.info("GUI cerrado por usuario")
-        self.stop()
+        self._stopped = True
+        self.running = False
+        self._animation_running = False
         if hasattr(self, 'root'):
-            self._animation_running = False
-            self.root.quit()
-            self.root.destroy()
+            try:
+                self.root.destroy()
+            except Exception:
+                pass
+        threading.Thread(target=self._cleanup, daemon=True).start()
+    
+    def _cleanup(self):
+        """Liberar micrófono y motor de voz en segundo plano."""
+        if self.audio_processor:
+            try:
+                self.audio_processor.stop_listening()
+            except Exception:
+                pass
+        try:
+            self.tts.stop()
+        except Exception:
+            pass
+        self.logger.info("Jarvis detenido.")
     
     def _on_audio_level(self, level: AudioLevel):
         """Callback para actualizaciones de nivel de audio desde audio processor."""
@@ -265,25 +299,31 @@ class Jarvis:
                 self.gui_state.wake_word_active = wake_active
     
     def stop(self):
-        """Detener Jarvis."""
-        if not self.running:
+        """Detener Jarvis de forma segura e idempotente."""
+        if self._stopped:
             return
-        
-        self.logger.info("Deteniendo Jarvis...")
+        self._stopped = True
         self.running = False
         self._animation_running = False
         
+        self.logger.info("Deteniendo Jarvis...")
+        
         if self.audio_processor:
-            self.audio_processor.stop_listening()
+            try:
+                self.audio_processor.stop_listening()
+            except Exception:
+                pass
         
-        self.tts.stop()
-        self.tts.speak("Jarvis desactivado. ¡Hasta luego!", blocking=True)
+        try:
+            self.tts.stop()
+        except Exception:
+            pass
         
-        # Cerrar GUI
+        # Cerrar GUI sin bloquear
         if hasattr(self, 'root'):
             try:
-                self.root.after(0, lambda: (self.root.quit(), self.root.destroy()))
-            except:
+                self.root.after(0, self.root.quit)
+            except Exception:
                 pass
         
         self.logger.info("Jarvis detenido.")
@@ -303,9 +343,8 @@ class Jarvis:
         """Callback cuando se detecta la palabra de activación."""
         self.logger.info("Palabra de activación detectada!")
         self._update_gui_state(status="¡Jarvis activado!", wake_active=True)
-        self.tts.speak("¿Sí?")
-        # Resetear animación after 1 segundo
-        threading.Timer(1.0, lambda: self._update_gui_state(wake_active=False)).start()
+        # Sin respuesta hablada: así el comando se captura de inmediato
+        threading.Timer(1.5, lambda: self._update_gui_state(wake_active=False)).start()
     
     def _on_command(self, text: str):
         """Callback cuando se reconoce un comando después de palabra de activación."""

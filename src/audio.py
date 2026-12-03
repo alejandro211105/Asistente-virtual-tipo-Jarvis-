@@ -63,7 +63,12 @@ class AudioProcessor:
         # Ajustar para ruido ambiental
         with self.microphone as source:
             self.recognizer.adjust_for_ambient_noise(source, duration=1)
-            self.logger.info("Audio calibrado para ruido ambiental")
+        # Evitar umbrales excesivamente altos (p. ej. si calibró mientras sonaba TTS)
+        if self.recognizer.energy_threshold > 2000:
+            self.recognizer.energy_threshold = 2000
+        self.recognizer.pause_threshold = 0.6
+        self.recognizer.non_speaking_duration = 0.4
+        self.logger.info("Audio calibrado (umbral energía: %.0f)", self.recognizer.energy_threshold)
     
     def start_listening(self):
         """Iniciar el hilo de escucha en segundo plano."""
@@ -86,37 +91,42 @@ class AudioProcessor:
         self.logger.info("Detención de escucha")
     
     def _listen_loop(self):
-        """Bucle principal de escucha que ejecuta un hilo en segundo plano."""
-        while self.is_listening:
-            try:
-                with self.microphone as source:
-                    audio = self.recognizer.listen(source, timeout=2, phrase_time_limit=8)
-                
-                # Calcular nivel de audio para visualización
-                self._calculate_audio_level(audio)
-                
-                # Encolar para procesamiento secuencial (evita reconocimientos solapados)
-                try:
-                    self.audio_queue.put_nowait(audio)
-                except queue.Full:
-                    # Descartar el audio más viejo y encolar el nuevo
+        """Bucle principal de escucha: mantiene el micrófono abierto y encola audio."""
+        try:
+            with self.microphone as source:
+                while self.is_listening:
                     try:
-                        self.audio_queue.get_nowait()
-                    except queue.Empty:
+                        audio = self.recognizer.listen(source, timeout=2, phrase_time_limit=8)
+                    except sr.WaitTimeoutError:
+                        # Emitir nivel de silencio durante timeout
+                        if self.on_audio_level:
+                            self.on_audio_level(AudioLevel(rms=0.0, timestamp=time.time()))
+                        continue
+                    
+                    # Calcular nivel de audio para visualización
+                    self._calculate_audio_level(audio)
+                    
+                    # Ignorar lo capturado mientras Jarvis habla (evita bucles)
+                    try:
+                        if self.is_busy():
+                            continue
+                    except Exception:
                         pass
+                    
+                    # Encolar para procesamiento secuencial (evita reconocimientos solapados)
                     try:
                         self.audio_queue.put_nowait(audio)
                     except queue.Full:
-                        pass
-                
-            except sr.WaitTimeoutError:
-                # Emitir nivel de silencio durante timeout
-                if self.on_audio_level:
-                    self.on_audio_level(AudioLevel(rms=0.0, timestamp=time.time()))
-                continue
-            except Exception as e:
-                self.logger.error("Error en bucle de escucha: %s", e)
-                time.sleep(0.5)
+                        try:
+                            self.audio_queue.get_nowait()
+                        except queue.Empty:
+                            pass
+                        try:
+                            self.audio_queue.put_nowait(audio)
+                        except queue.Full:
+                            pass
+        except Exception as e:
+            self.logger.error("Error en bucle de escucha: %s", e)
     
     def _process_loop(self):
         """Procesa el audio de uno en uno, sin solapar reconocimientos."""
@@ -157,16 +167,28 @@ class AudioProcessor:
         except Exception:
             pass
     
+    def _find_wake_word(self, text: str):
+        """Devuelve la variante de la palabra de activación encontrada, o None."""
+        variantes = [
+            self.config.wake_word.lower(),
+            'jarvis', 'yarvis', 'jarbis', 'javis', 'jarvi',
+            'harvis', 'jarvy', 'yarbis', 'jarvez',
+        ]
+        for variante in variantes:
+            if variante and variante in text:
+                return variante
+        return None
+    
     def _process_audio(self, audio: sr.AudioData):
         """Procesar el audio capturado en busca de palabra de activación o comando."""
         try:
             text = self.recognizer.recognize_google(audio, language=self.config.language).lower()
-            self.logger.debug("Reconocido: %s", text)
+            self.logger.info("Reconocido: %s", text)
             
             if not self.wake_word_detected:
-                # Verificar palabra de activación
-                wake = self.config.wake_word.lower()
-                if wake in text:
+                # Verificar palabra de activación (incluye variantes de reconocimiento)
+                wake = self._find_wake_word(text)
+                if wake:
                     self.wake_word_detected = True
                     self.logger.info("Palabra de activación detectada!")
                     self.on_wake_word()

@@ -4,6 +4,7 @@ Módulo de lanzador de aplicaciones y juegos.
 import subprocess
 import os
 import logging
+import difflib
 import psutil
 import win32gui
 import win32con
@@ -47,13 +48,20 @@ class AppLauncher:
         """
         app_name_lower = app_name.lower()
         
-        # Resolver nombres parciales (p. ej. "bra" -> "brave")
+        # Resolver nombres parciales o mal reconocidos (p. ej. "bra"/"breiv" -> "brave")
         if app_name_lower not in self.apps:
             for key in self.apps:
                 if len(app_name_lower) >= 3 and (key.startswith(app_name_lower) or app_name_lower.startswith(key)):
                     self.logger.info("App '%s' interpretada como '%s'", app_name, key)
                     app_name_lower = key
                     break
+        if app_name_lower not in self.apps and len(app_name_lower) >= 3:
+            similares = difflib.get_close_matches(
+                app_name_lower, list(self.apps.keys()), n=1, cutoff=0.6
+            )
+            if similares:
+                self.logger.info("App '%s' interpretada como '%s'", app_name, similares[0])
+                app_name_lower = similares[0]
         
         # Verificar apps configuradas primero
         if app_name_lower in self.apps:
