@@ -1,5 +1,5 @@
 """
-Web search functionality module.
+Módulo de funcionalidad de búsqueda web.
 """
 import webbrowser
 import urllib.parse
@@ -10,7 +10,7 @@ from .config import load_config
 
 
 class WebSearch:
-    """Handles web searches and opening URLs."""
+    """Maneja búsquedas web y apertura de URLs."""
     
     def __init__(self):
         self.config = load_config()
@@ -21,14 +21,14 @@ class WebSearch:
     
     def search(self, query: str, engine: str = None) -> bool:
         """
-        Perform a web search.
+        Realizar una búsqueda web.
         
         Args:
-            query: Search query
-            engine: Search engine to use (google, youtube, duckduckgo, etc.)
+            query: Consulta de búsqueda
+            engine: Motor de búsqueda a usar (google, youtube, duckduckgo, etc.)
             
         Returns:
-            True if browser opened successfully
+            True si se abrió el navegador exitosamente
         """
         if engine is None:
             engine = self.default_engine
@@ -36,41 +36,41 @@ class WebSearch:
         engine = engine.lower()
         
         if engine not in self.search_engines:
-            self.logger.warning("Unknown search engine: %s, using default", engine)
+            self.logger.warning("Motor de búsqueda desconocido: %s, usando por defecto", engine)
             engine = self.default_engine
         
         url_template = self.search_engines[engine]
         encoded_query = urllib.parse.quote(query)
         url = url_template.format(query=encoded_query)
         
-        self.logger.info("Searching %s for: %s", engine, query)
+        self.logger.info("Buscando en %s: %s", engine, query)
         return self.open_url(url)
     
     def open_url(self, url: str) -> bool:
-        """Open a URL in the default browser."""
+        """Abrir una URL en el navegador por defecto."""
         try:
             webbrowser.open(url)
-            self.logger.info("Opened URL: %s", url)
+            self.logger.info("URL abierta: %s", url)
             return True
         except Exception as e:
-            self.logger.error("Error opening URL: %s", e)
+            self.logger.error("Error abriendo URL: %s", e)
             return False
     
     def search_youtube(self, query: str) -> bool:
-        """Search YouTube specifically."""
+        """Buscar específicamente en YouTube."""
         return self.search(query, 'youtube')
     
     def search_google(self, query: str) -> bool:
-        """Search Google specifically."""
+        """Buscar específicamente en Google."""
         return self.search(query, 'google')
     
     def open_website(self, url: str) -> bool:
-        """Open a specific website URL."""
+        """Abrir una URL específica de sitio web."""
         if not url.startswith(('http://', 'https://')):
             url = 'https://' + url
         return self.open_url(url)
 
 
 def create_web_search() -> WebSearch:
-    """Factory function to create WebSearch."""
+    """Función factory para crear WebSearch."""
     return WebSearch()

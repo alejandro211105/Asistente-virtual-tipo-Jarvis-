@@ -10,7 +10,7 @@ setup(
     name="jarvis-assistant",
     version="1.0.0",
     author="Alejandro",
-    description="Personal voice assistant for Windows",
+    description="Asistente de voz personal para Windows",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/tu-usuario/Jarvis",
@@ -19,7 +19,6 @@ setup(
     classifiers=[
         "Development Status :: 3 - Alpha",
         "Intended Audience :: End Users/Desktop",
-        "License :: OSI Approved :: MIT License",
         "Operating System :: Microsoft :: Windows",
         "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3.10",
@@ -34,4 +33,7 @@ setup(
         ],
     },
     include_package_data=True,
+    package_data={
+        "": ["*.yaml", "*.md"],
+    },
 )

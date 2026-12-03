@@ -1,5 +1,5 @@
 """
-Configuration loader module.
+Módulo de carga de configuración.
 """
 import yaml
 import os
@@ -11,26 +11,26 @@ _CONFIG_CACHE: Dict[str, Any] = {}
 
 
 def load_config(config_path: str = None) -> Dict[str, Any]:
-    """Load configuration from YAML file."""
+    """Cargar configuración desde archivo YAML."""
     global _CONFIG_CACHE
     
     if _CONFIG_CACHE:
         return _CONFIG_CACHE
     
     if config_path is None:
-        # Default to config.yaml in project root
+        # Por defecto a config.yaml en la raíz del proyecto
         project_root = Path(__file__).parent.parent
         config_path = project_root / "config.yaml"
     
     config_path = Path(config_path)
     
     if not config_path.exists():
-        raise FileNotFoundError(f"Config file not found: {config_path}")
+        raise FileNotFoundError(f"Archivo de configuración no encontrado: {config_path}")
     
     with open(config_path, 'r', encoding='utf-8') as f:
         config = yaml.safe_load(f)
     
-    # Expand environment variables in paths
+    # Expandir variables de entorno en las rutas
     config = _expand_env_vars(config)
     
     _CONFIG_CACHE = config
@@ -38,7 +38,7 @@ def load_config(config_path: str = None) -> Dict[str, Any]:
 
 
 def _expand_env_vars(obj: Any) -> Any:
-    """Recursively expand environment variables in strings."""
+    """Expandir recursivamente variables de entorno en strings."""
     if isinstance(obj, str):
         return os.path.expandvars(obj)
     elif isinstance(obj, dict):
@@ -49,7 +49,7 @@ def _expand_env_vars(obj: Any) -> Any:
 
 
 def get_config(key: str, default=None) -> Any:
-    """Get a specific config value by dot-notation key."""
+    """Obtener un valor específico de configuración usando notación punto."""
     config = load_config()
     keys = key.split('.')
     value = config
@@ -64,7 +64,7 @@ def get_config(key: str, default=None) -> Any:
 
 
 def reload_config():
-    """Force reload configuration from file."""
+    """Forzar recarga de configuración desde el archivo."""
     global _CONFIG_CACHE
     _CONFIG_CACHE = {}
     return load_config()

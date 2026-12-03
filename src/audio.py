@@ -1,5 +1,5 @@
 """
-Audio capture and wake word detection module.
+Módulo de captura de audio y detección de palabra de activación.
 """
 import speech_recognition as sr
 import threading
@@ -15,6 +15,7 @@ from .config import load_config
 
 @dataclass
 class AudioConfig:
+    """Configuración de audio para el procesamiento."""
     wake_word: str
     sensitivity: float
     sample_rate: int
@@ -24,17 +25,25 @@ class AudioConfig:
 
 @dataclass
 class AudioLevel:
-    """Represents current audio level for visualization."""
+    """Representa el nivel actual de audio para visualización."""
     rms: float
     timestamp: float
 
 
 class AudioProcessor:
-    """Handles audio capture, wake word detection, and speech recognition."""
+    """Procesa la captura de audio, detección de palabra de activación y reconocimiento de voz."""
     
     def __init__(self, config: AudioConfig, on_wake_word: Callable[[], None], 
                  on_command: Callable[[str], None],
                  on_audio_level: Callable[[AudioLevel], None] = None):
+        """Inicializar el procesador de audio.
+        
+        Args:
+            config: Configuración de audio
+            on_wake_word: Callback cuando se detecta la palabra de activación
+            on_command: Callback cuando se reconoce un comando después de la palabra de activación
+            on_audio_level: Callback opcional para actualizar el nivel de audio (para visualización GUI)
+        """
         self.config = config
         self.on_wake_word = on_wake_word
         self.on_command = on_command
@@ -47,36 +56,36 @@ class AudioProcessor:
         self.logger = logging.getLogger(__name__)
         self._last_audio_level = 0.0
         
-        # Adjust for ambient noise
+        # Ajustar para ruido ambiental
         with self.microphone as source:
             self.recognizer.adjust_for_ambient_noise(source, duration=1)
-            self.logger.info("Audio calibrated for ambient noise")
+            self.logger.info("Audio calibrado para ruido ambiental")
     
     def start_listening(self):
-        """Start the background listening thread."""
+        """Iniciar el hilo de escucha en segundo plano."""
         self.is_listening = True
         self.listen_thread = threading.Thread(target=self._listen_loop, daemon=True)
         self.listen_thread.start()
-        self.logger.info("Started listening for wake word: '%s'", self.config.wake_word)
+        self.logger.info("Inicio de escucha de palabra de activación: '%s'", self.config.wake_word)
     
     def stop_listening(self):
-        """Stop the background listening thread."""
+        """Detener el hilo de escucha."""
         self.is_listening = False
         if hasattr(self, 'listen_thread'):
             self.listen_thread.join(timeout=2)
-        self.logger.info("Stopped listening")
+        self.logger.info("Detención de escucha")
     
     def _listen_loop(self):
-        """Main listening loop running in background thread."""
+        """Bucle principal de escucha que ejecuta un hilo en segundo plano."""
         while self.is_listening:
             try:
                 with self.microphone as source:
                     audio = self.recognizer.listen(source, timeout=1, phrase_time_limit=5)
                 
-                # Calculate audio level for visualization
+                # Calcular nivel de audio para visualización
                 self._calculate_audio_level(audio)
                 
-                # Process audio in background
+                # Procesar audio en hilo separado
                 threading.Thread(
                     target=self._process_audio, 
                     args=(audio,), 
@@ -84,58 +93,63 @@ class AudioProcessor:
                 ).start()
                 
             except sr.WaitTimeoutError:
-                # Emit silence level during timeout
+                # Emitir nivel de silencio durante timeout
                 if self.on_audio_level:
                     self.on_audio_level(AudioLevel(rms=0.0, timestamp=time.time()))
                 continue
             except Exception as e:
-                self.logger.error("Error in listen loop: %s", e)
+                self.logger.error("Error en bucle de escucha: %s", e)
                 time.sleep(0.5)
     
     def _calculate_audio_level(self, audio: sr.AudioData):
-        """Calculate RMS audio level for visualization."""
+        """Calcular el nivel RMS de audio para visualización.
+        
+        Args:
+            audio: Datos de audio capturados
+        """
         try:
-            # Get raw audio data
+            # Obtener datos de audio sin procesar
             raw_data = audio.get_raw_data()
-            # Calculate RMS (Root Mean Square) - normalized to 0-1 range
-            rms = audioop.rms(raw_data, 2) / 32768.0  # 16-bit audio
-            self._last_audio_level = min(rms * 10, 1.0)  # Scale and clamp
+            # Calcular RMS (Root Mean Square) - normalizado a rango 0-1
+            rms = audioop.rms(raw_data, 2) / 32768.0  # Audio de 16 bits
+            self._last_audio_level = min(rms * 10, 1.0)  # Escalar y limitar
             
-            # Emit audio level for GUI
+            # Emitir nivel de audio para GUI
             if self.on_audio_level:
                 self.on_audio_level(AudioLevel(rms=self._last_audio_level, timestamp=time.time()))
         except Exception:
             pass
     
     def _process_audio(self, audio: sr.AudioData):
-        """Process captured audio for wake word or command."""
+        """Procesar el audio capturado en busca de palabra de activación o comando."""
         try:
             text = self.recognizer.recognize_google(audio, language=self.config.language).lower()
-            self.logger.debug("Recognized: %s", text)
+            self.logger.debug("Reconocido: %s", text)
             
             if not self.wake_word_detected:
-                # Check for wake word
+                # Verificar palabra de activación
                 if self.config.wake_word.lower() in text:
                     self.wake_word_detected = True
-                    self.logger.info("Wake word detected!")
+                    self.logger.info("Palabra de activación detectada!")
                     self.on_wake_word()
             else:
-                # Process command after wake word
+                # Procesar comando después de palabra de activación
                 self.wake_word_detected = False
                 if text.strip():
                     self.on_command(text)
                     
         except sr.UnknownValueError:
-            pass  # Speech not understood
+            pass  # Speech no entendida
         except sr.RequestError as e:
-            self.logger.error("Speech recognition error: %s", e)
+            self.logger.error("Error en reconocimiento de speech: %s", e)
         except Exception as e:
-            self.logger.error("Error processing audio: %s", e)
+            self.logger.error("Error procesando audio: %s", e)
 
 
 def create_audio_processor(on_wake_word: Callable[[], None], 
-                          on_command: Callable[[str], None]) -> AudioProcessor:
-    """Factory function to create AudioProcessor from config."""
+                          on_command: Callable[[str], None],
+                          on_audio_level: Callable[[AudioLevel], None] = None) -> AudioProcessor:
+    """Función factory para crear AudioProcessor desde config."""
     config_data = load_config()
     audio_config = AudioConfig(
         wake_word=config_data['audio']['wake_word'],
@@ -144,4 +158,4 @@ def create_audio_processor(on_wake_word: Callable[[], None],
         chunk_size=config_data['audio']['chunk_size'],
         language=config_data['audio']['language']
     )
-    return AudioProcessor(audio_config, on_wake_word, on_command)
+    return AudioProcessor(audio_config, on_wake_word, on_command, on_audio_level)

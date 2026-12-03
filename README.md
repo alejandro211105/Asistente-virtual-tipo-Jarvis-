@@ -1,58 +1,69 @@
-# Jarvis - Voice Assistant
+# Jarvis - Asistente de Voz
 
-A personal voice assistant for Windows that responds to "Jarvis" wake word and executes commands like opening applications, games, and searching the web.
+Un asistente de voz personal para Windows que responde a la palabra de activación "Jarvis" y ejecuta comandos como abrir aplicaciones, juegos y buscar en internet.
 
-## Features
+## Características
 
-- 🎤 **Wake word detection**: Responds to "Jarvis"
-- 🖥️ **Open applications**: Launch any installed program, game, or app
-- 🌐 **Web search**: Search Google, YouTube, etc.
-- 🎮 **Game launcher**: Start games from Steam, Epic, Battle.net, etc.
-- ⚙️ **Configurable**: Easy to extend with new commands
+- 🎤 **Detección de palabra de activación**: Responde a "Jarvis"
+- 🖥️ **Abrir aplicaciones**: Lanzar cualquier programa, juego o aplicación instalada
+- 🌐 **Búsqueda en internet**: Buscar en Google, YouTube, etc.
+- 🎮 **Lanzador de juegos**: Juegos de Steam, Epic, Battle.net, etc.
+- ⚙️ **Configurable**: Fácil de extender con nuevos comandos
 
-## Installation
+## Instalación
 
-```bash
-pip install -r requirements.txt
-```
+### Opción 1: Instalador Windows (Recomendado)
+1. Ejecuta `run.bat` o `run.ps1` para crear el entorno virtual e instalar dependencias
+2. El instalador se creará automáticamente en la carpeta `dist/`
+3. Ejecuta el instalador `.exe` para instalar Jarvis como programa de Windows
 
-## Usage
-
+### Opción 2: Uso directo
 ```bash
 python jarvis.py
 ```
 
-Say "Jarvis" followed by your command:
+## Uso
+
+Al decir "Jarvis" seguido de un comando:
 - "Jarvis abre Brave y entra en YouTube"
 - "Jarvis abre Steam"
 - "Jarvis busca en Google cómo hacer tortilla"
 - "Jarvis abre el bloc de notas"
 
-## Project Structure
+El programa quedará escuchando en segundo plano y mostrará una pequeña ventana flotante con visualizador de audio.
+
+## Estructura del Proyecto
 
 ```
 Jarvis/
-├── jarvis.py           # Main entry point
-├── config.yaml         # Configuration file
-├── requirements.txt    # Python dependencies
-├── src/
-│   ├── __init__.py
-│   ├── audio.py        # Audio capture and wake word detection
-│   ├── commands.py     # Command parsing and execution
-│   ├── apps.py         # Application/game launcher
-│   └── web.py          # Web search functionality
-├── .gitignore
-└── LICENSE
+├── jarvis.py           # Punto de entrada principal (programa de Windows)
+├── config.yaml         # Archivo de configuración
+├── requirements.txt    # Dependencias Python
+├── setup.py            # Configuración del instalador
+├── run.bat / run.ps1   # Scripts de inicio rápido
+├── test_jarvis.py      # Tests de componentes
+├── README.md           # Esta documentación
+├── LICENSE            # Licencia MIT
+└── .gitignore         # Archivos para ignorar en Git
+
+└── src/
+    ├── __init__.py
+    ├── config.py       # Cargador de configuración YAML
+    ├── audio.py        # Captura de audio y detección de palabra de activación
+    ├── commands.py     # Parser y ejecutor de comandos
+    ├── apps.py         # Lanzador de aplicaciones/juegos
+    ├── web.py          # Funcionalidad de búsqueda en web
+    └── tts.py          # Text-to-speech (voz masculina)
 ```
 
-## Configuration
+## Configuración
 
-Edit `config.yaml` to customize:
-- Wake word sensitivity
-- Application paths
-- Search engines
-- Language settings
+Edita `config.yaml` para personalizar:
+- Sensibilidad de la palabra de activación
+- Rutas de aplicaciones instaladas
+- Motores de búsqueda
+- Configuración de voz
 
-## License
+## Licencia
 
-MIT License
+Licencia MIT

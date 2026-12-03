@@ -1,5 +1,5 @@
 """
-Application and game launcher module.
+Módulo de lanzador de aplicaciones y juegos.
 """
 import subprocess
 import os
@@ -14,7 +14,7 @@ from .config import load_config, get_config
 
 
 class AppLauncher:
-    """Handles launching and managing applications/games."""
+    """Maneja el lanzamiento y gestión de aplicaciones/juegos."""
     
     def __init__(self):
         self.config = load_config()
@@ -23,7 +23,7 @@ class AppLauncher:
         self._cache_running_apps()
     
     def _cache_running_apps(self):
-        """Cache currently running applications."""
+        """Cachear aplicaciones actualmente en ejecución."""
         self.running_apps = {}
         for proc in psutil.process_iter(['pid', 'name', 'exe']):
             try:
@@ -36,32 +36,32 @@ class AppLauncher:
     
     def launch(self, app_name: str, args: str = "") -> bool:
         """
-        Launch an application by name.
+        Lanzar una aplicación por nombre.
         
         Args:
-            app_name: Name of the app (key from config.yaml)
-            args: Optional command line arguments
+            app_name: Nombre de la app (clave de config.yaml)
+            args: Argumentos opcionales de línea de comandos
             
         Returns:
-            True if launched successfully
+            True si se lanzó exitosamente
         """
         app_name_lower = app_name.lower()
         
-        # Check configured apps first
+        # Verificar apps configuradas primero
         if app_name_lower in self.apps:
             return self._launch_configured_app(app_name_lower, args)
         
-        # Try to find in PATH or common locations
+        # Intentar encontrar en PATH o ubicaciones comunes
         return self._launch_by_name(app_name, args)
     
     def _launch_configured_app(self, app_key: str, args: str = "") -> bool:
-        """Launch a pre-configured application."""
+        """Lanzar una aplicación pre-configurada."""
         app_path = self.apps[app_key]
         
         try:
-            # Handle special cases (like Discord with update.exe)
+            # Manejar casos especiales (como Discord con update.exe)
             if ' ' in app_path and not app_path.startswith('"'):
-                # Split command and args
+                # Separar comando y args
                 parts = app_path.split(' ', 1)
                 cmd = parts[0]
                 existing_args = parts[1] if len(parts) > 1 else ""
@@ -70,10 +70,10 @@ class AppLauncher:
                 cmd = app_path
                 full_args = args
             
-            # Expand any remaining environment variables
+            # Expandir variables de entorno restantes
             cmd = os.path.expandvars(cmd)
             
-            self.logger.info("Launching %s: %s %s", app_key, cmd, full_args)
+            self.logger.info("Lanzando %s: %s %s", app_key, cmd, full_args)
             
             if full_args:
                 subprocess.Popen([cmd] + full_args.split(), 
@@ -84,15 +84,15 @@ class AppLauncher:
             return True
             
         except FileNotFoundError:
-            self.logger.error("App not found at path: %s", cmd)
+            self.logger.error("App no encontrada en ruta: %s", cmd)
             return False
         except Exception as e:
-            self.logger.error("Error launching %s: %s", app_key, e)
+            self.logger.error("Error lanzando %s: %s", app_key, e)
             return False
     
     def _launch_by_name(self, name: str, args: str = "") -> bool:
-        """Try to launch by executable name."""
-        # Common executable names mapping
+        """Intentar lanzar por nombre de ejecutable."""
+        # Mapeo común de nombres de ejecutables
         exe_map = {
             'navegador': 'chrome.exe',
             'browser': 'chrome.exe',
@@ -118,20 +118,20 @@ class AppLauncher:
                 subprocess.Popen([exe_name] + args.split())
             else:
                 subprocess.Popen([exe_name])
-            self.logger.info("Launched by name: %s", exe_name)
+            self.logger.info("Lanzado por nombre: %s", exe_name)
             return True
         except FileNotFoundError:
-            self.logger.warning("Executable not found in PATH: %s", exe_name)
+            self.logger.warning("Ejecutable no encontrado en PATH: %s", exe_name)
             return self._search_and_launch(exe_name, args)
         except Exception as e:
-            self.logger.error("Error launching %s: %s", exe_name, e)
+            self.logger.error("Error lanzando %s: %s", exe_name, e)
             return False
     
     def _search_and_launch(self, exe_name: str, args: str = "") -> bool:
-        """Search common directories for the executable."""
+        """Buscar en directorios comunes el ejecutable."""
         search_paths = [
             Path(os.environ.get('PROGRAMFILES', 'C:\\Program Files')),
-            Path(os.environ.get('PROGRAMFILES(X86)', 'C:\\Program Files (x86)')) / 'Program Files (x86)',
+            Path(os.environ.get('PROGRAMFILES(X86)', 'C:\\Program Files (x86)')),
             Path(os.environ.get('LOCALAPPDATA', '')),
             Path(os.environ.get('APPDATA', '')),
         ]
@@ -145,7 +145,7 @@ class AppLauncher:
                         subprocess.Popen([str(exe_path)] + args.split())
                     else:
                         subprocess.Popen([str(exe_path)])
-                    self.logger.info("Found and launched: %s", exe_path)
+                    self.logger.info("Encontrado y lanzado: %s", exe_path)
                     return True
                 except Exception:
                     continue
@@ -153,7 +153,7 @@ class AppLauncher:
         return False
     
     def close(self, app_name: str) -> bool:
-        """Close an application by name."""
+        """Cerrar una aplicación por nombre."""
         app_name_lower = app_name.lower()
         closed = False
         
@@ -162,7 +162,7 @@ class AppLauncher:
                 if app_name_lower in proc.info['name'].lower():
                     proc.terminate()
                     closed = True
-                    self.logger.info("Closed process: %s (PID: %d)", 
+                    self.logger.info("Cerrado proceso: %s (PID: %d)", 
                                    proc.info['name'], proc.info['pid'])
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
@@ -170,7 +170,7 @@ class AppLauncher:
         return closed
     
     def is_running(self, app_name: str) -> bool:
-        """Check if an application is currently running."""
+        """Verificar si una aplicación está actualmente en ejecución."""
         app_name_lower = app_name.lower()
         for proc in psutil.process_iter(['name']):
             try:
@@ -181,7 +181,7 @@ class AppLauncher:
         return False
     
     def list_running(self) -> List[str]:
-        """List all running applications."""
+        """Listar todas las aplicaciones en ejecución."""
         apps = []
         for proc in psutil.process_iter(['name']):
             try:
@@ -191,7 +191,7 @@ class AppLauncher:
         return sorted(set(apps))
     
     def bring_to_front(self, app_name: str) -> bool:
-        """Bring application window to front."""
+        """Traer ventana de aplicación al frente."""
         app_name_lower = app_name.lower()
         
         def callback(hwnd, results):
@@ -217,5 +217,5 @@ class AppLauncher:
 
 
 def create_launcher() -> AppLauncher:
-    """Factory function to create AppLauncher."""
+    """Función factory para crear AppLauncher."""
     return AppLauncher()

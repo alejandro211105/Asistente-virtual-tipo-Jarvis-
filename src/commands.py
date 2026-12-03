@@ -1,5 +1,5 @@
 """
-Command parsing and execution module.
+Módulo de parsing y ejecución de comandos.
 """
 import re
 import logging
@@ -15,11 +15,11 @@ from .web import WebSearch
 
 @dataclass
 class ParsedCommand:
-    """Parsed command structure."""
-    action: str           # open, search, youtube, close, system
-    target: str           # app name, search query, etc.
-    args: str = ""        # additional arguments
-    raw: str = ""         # original command text
+    """Estructura de comando parsed."""
+    action: str           # open, search, youtube, close, system, self
+    target: str           # nombre de app, query de búsqueda, etc.
+    args: str = ""        # argumentos adicionales
+    raw: str = ""         # texto original del comando
 
 
 class CommandParser:
@@ -34,45 +34,45 @@ class CommandParser:
         self.patterns = self._compile_patterns()
     
     def _compile_patterns(self) -> dict:
-        """Compile regex patterns for command matching."""
+        """Compilar patrones regex para coincidencia de comandos."""
         patterns = {}
         
-        # Open patterns
+        # Patrones de abrir
         open_verbs = '|'.join(self.cmd_config.get('open', ['abre', 'abrir']))
         patterns['open'] = re.compile(
             rf'^\s*(?:{open_verbs})\s+(.+?)(?:\s+y\s+entra\s+en\s+(.+))?\s*$',
             re.IGNORECASE
         )
         
-        # Search patterns
+        # Patrones de buscar
         search_verbs = '|'.join(self.cmd_config.get('search', ['busca', 'buscar']))
         patterns['search'] = re.compile(
             rf'^\s*(?:{search_verbs})\s+(?:en\s+(\w+)\s+)?(.+)\s*$',
             re.IGNORECASE
         )
         
-        # YouTube patterns
+        # Patrones de YouTube
         yt_verbs = '|'.join(self.cmd_config.get('youtube', ['youtube', 'yt']))
         patterns['youtube'] = re.compile(
             rf'^\s*(?:{yt_verbs})\s+(.+)\s*$',
             re.IGNORECASE
         )
         
-        # Close patterns
+        # Patrones de cerrar
         close_verbs = '|'.join(self.cmd_config.get('close', ['cierra', 'cerrar']))
         patterns['close'] = re.compile(
             rf'^\s*(?:{close_verbs})\s+(.+)\s*$',
             re.IGNORECASE
         )
         
-        # System patterns (shutdown, restart - no suspend)
+        # Patrones de sistema (apagar, reiniciar - sin suspender)
         sys_verbs = '|'.join(self.cmd_config.get('system', ['apaga', 'reinicia']))
         patterns['system'] = re.compile(
             rf'^\s*(?:{sys_verbs})\s*$',
             re.IGNORECASE
         )
         
-        # Self patterns (close jarvis)
+        # Patrones de self (cerrar Jarvis)
         self_verbs = '|'.join(self.cmd_config.get('self', ['cierra jarvis', 'apaga jarvis', 'termina jarvis', 'desactiva jarvis']))
         patterns['self'] = re.compile(
             rf'^\s*(?:{self_verbs})\s*$',
@@ -82,17 +82,16 @@ class CommandParser:
         return patterns
     
     def parse(self, text: str) -> Optional[ParsedCommand]:
-        """
-        Parse natural language text into a structured command.
+        """Parsear texto natural en un comando estructurado.
         
         Args:
-            text: Raw command text (after wake word)
+            text: Texto crudo (después de la palabra de activación)
             
         Returns:
-            ParsedCommand or None if not recognized
+            ParsedCommand o None si no reconocido
         """
         text = text.strip().lower()
-        self.logger.debug("Parsing command: %s", text)
+        self.logger.debug("Parseando comando: %s", text)
         
         # Try self (close jarvis)
         match = self.patterns['self'].match(text)
@@ -157,12 +156,12 @@ class CommandParser:
                 raw=text
             )
         
-        self.logger.warning("Unrecognized command: %s", text)
+        self.logger.warning("Comando no reconocido: %s", text)
         return None
 
 
 class CommandExecutor:
-    """Executes parsed commands."""
+    """Ejecuta comandos parsed."""
     
     def __init__(self, tts_callback: Callable[[str], None] = None, shutdown_callback: Callable[[], None] = None):
         self.launcher = AppLauncher()
@@ -170,16 +169,15 @@ class CommandExecutor:
         self.logger = logging.getLogger(__name__)
         self.tts_callback = tts_callback
         self.shutdown_callback = shutdown_callback
-        self._pending_confirmation = None  # For system command confirmation
+        self._pending_confirmation = None  # Para comando de sistema
     
     def execute(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """
-        Execute a parsed command.
+        """Ejecutar un comando parsed.
         
         Returns:
-            Tuple of (success, message)
+            Tupla de (éxito, mensaje)
         """
-        self.logger.info("Executing: %s -> %s", cmd.action, cmd.target)
+        self.logger.info("Ejecutando: %s -> %s", cmd.action, cmd.target)
         
         try:
             if cmd.action == 'open':
@@ -198,11 +196,11 @@ class CommandExecutor:
                 return False, f"Acción desconocida: {cmd.action}"
                 
         except Exception as e:
-            self.logger.error("Error executing command: %s", e)
+            self.logger.error("Error ejecutando comando: %s", e)
             return False, f"Error: {str(e)}"
     
     def confirm_system_action(self, confirmed: bool) -> Tuple[bool, str]:
-        """Handle user confirmation for system actions."""
+        """Manejar confirmación de usuario para acciones del sistema."""
         if not self._pending_confirmation:
             return False, "No hay acción pendiente de confirmación"
         
@@ -215,34 +213,34 @@ class CommandExecutor:
             return True, "Acción cancelada"
     
     def _execute_open(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """Execute open command."""
+        """Ejecutar comando de abrir."""
         app = cmd.target
         destination = cmd.args
         
-        # Handle "open X and go to Y" pattern
+        # Manejar patrón "abrir X y entrar en Y"
         if destination:
-            # First open the app
+            # Primero abrir la app
             success = self.launcher.launch(app)
             if not success:
                 return False, f"No pude abrir {app}"
             
-            # Then navigate to destination (for browsers)
+            # Luego navegar a destino (para navegadores)
             if destination and self._is_browser(app):
-                # Wait a bit for browser to start
+                # Esperar un poco a que el navegador arranque
                 import time
                 time.sleep(2)
                 return self.web.search(destination), f"Abierto {app} y buscando {destination}"
             
             return True, f"Abierto {app}"
         
-        # Simple open
+        # Abrir simple
         success = self.launcher.launch(app)
         if success:
             return True, f"Abriendo {app}"
         return False, f"No pude abrir {app}. ¿Está instalado?"
     
     def _execute_search(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """Execute search command."""
+        """Ejecutar comando de búsqueda."""
         query = cmd.target
         engine = cmd.args if cmd.args else None
         
@@ -253,7 +251,7 @@ class CommandExecutor:
         return False, "Error al realizar la búsqueda"
     
     def _execute_youtube(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """Execute YouTube search."""
+        """Ejecutar búsqueda en YouTube."""
         query = cmd.target
         success = self.web.search_youtube(query)
         if success:
@@ -261,7 +259,7 @@ class CommandExecutor:
         return False, "Error al buscar en YouTube"
     
     def _execute_close(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """Execute close command."""
+        """Ejecutar comando de cerrar."""
         app = cmd.target
         success = self.launcher.close(app)
         if success:
@@ -269,10 +267,10 @@ class CommandExecutor:
         return False, f"No se encontró {app} en ejecución"
     
     def _execute_system(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """Execute system command with voice confirmation."""
+        """Ejecutar comando del sistema con confirmación de voz."""
         action = cmd.target
         
-        # Map Spanish to internal action
+        # Mapear español a acción interna
         action_map = {
             'apaga': 'shutdown',
             'apagar': 'shutdown',
@@ -284,21 +282,21 @@ class CommandExecutor:
         if not internal_action:
             return False, f"Comando de sistema desconocido: {action}"
         
-        # Ask for confirmation via TTS
+        # Solicitar confirmación por voz
         action_text = "apagar el equipo" if internal_action == 'shutdown' else "reiniciar el equipo"
-        confirmation_msg = f"¿Seguro que quiere {action_text}?"
+        confirmation_msg = f"¿Seguro que quieres {action_text}?"
         
-        # Store pending confirmation
+        # Almacenar confirmación pendiente
         self._pending_confirmation = internal_action
         
-        # Speak confirmation request (male voice)
+        # Solicitar confirmación (voz masculina)
         if self.tts_callback:
             self.tts_callback(confirmation_msg)
         
         return True, confirmation_msg
     
     def _do_system_action(self, action: str) -> Tuple[bool, str]:
-        """Actually execute the system action after confirmation."""
+        """Ejecutar realmente la acción del sistema después de confirmación."""
         commands = {
             'shutdown': ['shutdown', '/s', '/t', '10'],
             'restart': ['shutdown', '/r', '/t', '10'],
@@ -315,22 +313,22 @@ class CommandExecutor:
         return False, f"Acción de sistema desconocida: {action}"
     
     def _execute_self(self, cmd: ParsedCommand) -> Tuple[bool, str]:
-        """Execute self command (close Jarvis)."""
+        """Ejecutar comando self (cerrar Jarvis)."""
         if self.shutdown_callback:
             self.shutdown_callback()
         return True, "Cerrando Jarvis"
     
     def _is_browser(self, app_name: str) -> bool:
-        """Check if app is a web browser."""
+        """Verificar si la app es un navegador web."""
         browsers = ['brave', 'chrome', 'firefox', 'edge', 'navegador', 'browser']
         return any(b in app_name.lower() for b in browsers)
 
 
 def create_parser() -> CommandParser:
-    """Factory function to create CommandParser."""
+    """Función factory para crear CommandParser."""
     return CommandParser()
 
 
 def create_executor() -> CommandExecutor:
-    """Factory function to create CommandExecutor."""
+    """Función factory para crear CommandExecutor."""
     return CommandExecutor()

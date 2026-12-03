@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Jarvis - Personal Voice Assistant
-Main entry point with GUI.
+Jarvis - Asistente de Voz Personal
+Punto de entrada principal con interfaz gráfica.
 """
 import sys
 import os
@@ -24,21 +24,21 @@ from src.tts import create_tts
 
 @dataclass
 class GUIState:
-    """Thread-safe state for GUI updates."""
+    """Estado hilo-safe para actualizaciones de GUI."""
     audio_level: float = 0.0
     status: str = "Escuchando..."  # Escuchando, Procesando, Hablando, Confirmación
     wake_word_active: bool = False
 
 
 class Jarvis:
-    """Main Jarvis assistant class."""
+    """Clase principal del asistente Jarvis."""
     
     def __init__(self):
         self.config = load_config()
         self._setup_logging()
         self.logger = logging.getLogger(__name__)
         
-        # Initialize components
+        # Inicializar componentes
         self.tts = create_tts()
         self.parser = create_parser()
         self.executor = create_executor(
@@ -46,7 +46,7 @@ class Jarvis:
             shutdown_callback=self._shutdown_callback
         )
         
-        # State
+        # Estado
         self.running = False
         self.audio_processor = None
         self.gui_thread = None
@@ -55,16 +55,16 @@ class Jarvis:
         self._pending_confirmation = False
         self._confirmation_action = None
         
-        # Setup signal handlers
+        # Configurar manejadores de señal
         signal.signal(signal.SIGINT, self._signal_handler)
         signal.signal(signal.SIGTERM, self._signal_handler)
     
     def _setup_logging(self):
-        """Configure logging - optimized for low resource usage."""
+        """Configurar registro optimizado para bajo consumo de recursos."""
         log_config = self.config.get('logging', {})
-        level = getattr(logging, log_config.get('level', 'WARNING'))  # Reduced to WARNING
+        level = getattr(logging, log_config.get('level', 'WARNING'))  # Reducido a WARNING
         
-        # Console handler only (no file for performance)
+        # Handler de consola solo (sin archivo para rendimiento)
         console_handler = logging.StreamHandler()
         console_handler.setLevel(level)
         console_format = logging.Formatter(
@@ -76,35 +76,35 @@ class Jarvis:
         # Root logger
         root_logger = logging.getLogger()
         root_logger.setLevel(level)
-        root_logger.handlers = [console_handler]  # Replace handlers
+        root_logger.handlers = [console_handler]  # Reemplazar handlers
         
-        # Reduce noise from libraries
+        # Reducir ruido de bibliotecas
         logging.getLogger('speech_recognition').setLevel(logging.ERROR)
         logging.getLogger('urllib3').setLevel(logging.ERROR)
         logging.getLogger('pyttsx3').setLevel(logging.ERROR)
     
     def _signal_handler(self, signum, frame):
-        """Handle shutdown signals."""
-        self.logger.info("Received signal %d, shutting down...", signum)
+        """Manejar señales de shutdown."""
+        self.logger.info("Recibida señal %d, apagando...", signum)
         self.stop()
     
     def start(self):
-        """Start Jarvis with GUI."""
+        """Iniciar Jarvis con interfaz gráfica."""
         self.logger.info("=" * 50)
-        self.logger.info("Starting Jarvis...")
-        self.logger.info("Wake word: '%s'", self.config['audio']['wake_word'])
+        self.logger.info("Iniciando Jarvis...")
+        self.logger.info("Palabra de activación: '%s'", self.config['audio']['wake_word'])
         self.logger.info("=" * 50)
         
         self.running = True
         
-        # Start GUI in main thread (required for tkinter)
+        # Iniciar GUI en hilo principal (necesario para tkinter)
         self._start_gui()
         
-        # Speak startup message
+        # Hablar mensaje de inicio
         wake_word = self.config['audio']['wake_word'].capitalize()
         self.tts.speak(f"{wake_word} activado. Di {wake_word} seguido de tu comando.")
         
-        # Create and start audio processor with audio level callback
+        # Crear y start procesador de audio con callback de nivel de audio
         self.audio_processor = create_audio_processor(
             on_wake_word=self._on_wake_word,
             on_command=self._on_command,
@@ -112,9 +112,9 @@ class Jarvis:
         )
         self.audio_processor.start_listening()
         
-        self.logger.info("Jarvis is listening... Say '%s' to activate.", wake_word)
+        self.logger.info("Jarvis está escuchando... Di '%s' para activar.", wake_word)
         
-        # GUI mainloop blocks here
+        # Ejecutar mainloop de GUI
         try:
             self._run_gui()
         except KeyboardInterrupt:
@@ -123,14 +123,14 @@ class Jarvis:
             self.stop()
     
     def _start_gui(self):
-        """Initialize and start the GUI in a separate thread."""
+        """Inicializar y start la GUI en un hilo separado."""
         self.gui_thread = threading.Thread(target=self._gui_main, daemon=True)
         self.gui_thread.start()
-        # Give GUI time to initialize
+        # Dar tiempo a la GUI para inicializarse
         time.sleep(0.5)
     
     def _gui_main(self):
-        """Main GUI function - runs in separate thread."""
+        """Función principal GUI - ejecuta en hilo separado."""
         try:
             import tkinter as tk
             from tkinter import ttk
@@ -141,15 +141,15 @@ class Jarvis:
             self.root.geometry("400x400")
             self.root.resizable(False, False)
             self.root.configure(bg='#1a1a2e')
-            self.root.attributes('-topmost', True)  # Stay on top
+            self.root.attributes('-topmost', True)  # Permanecer en primer plano
             
-            # Center window
+            # Centrar ventana
             self.root.update_idletasks()
             x = (self.root.winfo_screenwidth() // 2) - 200
             y = (self.root.winfo_screenheight() // 2) - 200
             self.root.geometry(f'400x400+{x}+{y}')
             
-            # Canvas for visualization
+            # Canvas para visualización
             self.canvas = tk.Canvas(
                 self.root, 
                 width=400, 
@@ -159,7 +159,7 @@ class Jarvis:
             )
             self.canvas.pack(pady=10)
             
-            # Status label
+            # Etiqueta de estado
             self.status_var = tk.StringVar(value="Escuchando...")
             self.status_label = tk.Label(
                 self.root,
@@ -170,76 +170,76 @@ class Jarvis:
             )
             self.status_label.pack(pady=(0, 10))
             
-            # Animation variables
+            # Variables de animación
             self._animation_running = True
             self._wave_phase = 0
             self._base_radius = 80
             self._max_wave_radius = 40
             self._num_waves = 5
             
-            # Start animation loop
+            # Iniciar bucle de animación
             self._animate()
             
-            # Handle window close
+            # Manejar cierre de ventana
             self.root.protocol("WM_DELETE_WINDOW", self._on_gui_close)
             
-            # Start tkinter mainloop
+            # Iniciar mainloop de tkinter
             self.root.mainloop()
             
         except Exception as e:
-            self.logger.error("GUI error: %s", e)
+            self.logger.error("Error GUI: %s", e)
     
     def _animate(self):
-        """Animation loop for the audio visualization."""
+        """Bucle de animación para visualización de audio."""
         if not self._animation_running or not hasattr(self, 'canvas'):
             return
         
         try:
-            # Get current state thread-safely
+            # Obtener estado actual hilo-safe
             with self.state_lock:
                 audio_level = self.gui_state.audio_level
                 status = self.gui_state.status
                 wake_active = self.gui_state.wake_word_active
             
-            # Update status label
+            # Actualizar etiqueta de estado
             if hasattr(self, 'status_var'):
                 self.status_var.set(status)
             
-            # Clear canvas
+            # Limpiar canvas
             self.canvas.delete("all")
             
             center_x, center_y = 200, 175
             
-            # Color based on state
+            # Color según estado
             if wake_active:
-                base_color = '#ff6b6b'  # Red when wake word detected
+                base_color = '#ff6b6b'  # Rojo cuando detectada palabra de activación
                 wave_color = '#ff4444'
             elif self._pending_confirmation:
-                base_color = '#ffaa00'  # Orange for confirmation
+                base_color = '#ffaa00'  # Naranja para confirmación
                 wave_color = '#ff8800'
             elif status == "Hablando":
-                base_color = '#00ff88'  # Green when speaking
+                base_color = '#00ff88'  # Verde cuando hablando
                 wave_color = '#00cc66'
             else:
-                base_color = '#00d4ff'  # Blue default
+                base_color = '#00d4ff'  # Azul por defecto
                 wave_color = '#0099cc'
             
-            # Draw waves based on audio level
+            # Animar ondas basadas en nivel de audio
             self._wave_phase += 0.15
             
             for i in range(self._num_waves):
-                # Calculate wave radius with phase offset
+                # Calcular radio de onda con desfase de fase
                 wave_offset = (i / self._num_waves) * 2 * math.pi
                 radius = self._base_radius + math.sin(self._wave_phase + wave_offset) * self._max_wave_radius * max(audio_level, 0.1)
                 
-                # Audio level affects wave amplitude
+                # Nivel de audio afecta amplitud
                 if audio_level > 0.05:
                     radius += audio_level * self._max_wave_radius * 2
                 
-                # Alpha/fade effect for outer waves
+                # Efecto alfa/desvanecimiento para ondas externas
                 alpha_factor = 1.0 - (i / self._num_waves) * 0.7
                 
-                # Draw wave circle
+                # Color de onda
                 color_intensity = int(255 * alpha_factor * 0.5 + 50)
                 wave_hex = f'#{color_intensity:02x}{color_intensity//3:02x}{color_intensity//2:02x}'
                 
@@ -251,12 +251,12 @@ class Jarvis:
                     dash=(4, 4) if i > 0 else None
                 )
             
-            # Draw center circle
+            # Dibujar círculo central
             inner_radius = self._base_radius // 2
             if audio_level > 0.1:
                 inner_radius += int(audio_level * 20)
             
-            # Pulsing center
+            # Pulsación central
             pulse = math.sin(self._wave_phase * 2) * 5
             inner_radius += int(pulse)
             
@@ -268,7 +268,7 @@ class Jarvis:
                 width=3
             )
             
-            # Draw "J" in center
+            # Dibujar "J" en centro
             self.canvas.create_text(
                 center_x, center_y,
                 text="J",
@@ -276,23 +276,23 @@ class Jarvis:
                 fill='#1a1a2e'
             )
             
-            # Schedule next frame (~30 FPS for low CPU)
+            # Programar siguiente frame (~30 FPS para bajo CPU)
             if self._animation_running:
                 self.root.after(33, self._animate)
                 
         except Exception as e:
-            self.logger.error("Animation error: %s", e)
+            self.logger.error("Error animación: %s", e)
             if self._animation_running:
                 self.root.after(33, self._animate)
     
     def _run_gui(self):
-        """Wait for GUI thread to finish."""
+        """Esperar a que el hilo GUI termine."""
         if self.gui_thread:
             self.gui_thread.join()
     
     def _on_gui_close(self):
-        """Handle GUI window close."""
-        self.logger.info("GUI closed by user")
+        """Manejar cierre de ventana GUI."""
+        self.logger.info("GUI cerrado por usuario")
         self.stop()
         if hasattr(self, 'root'):
             self._animation_running = False
@@ -300,12 +300,12 @@ class Jarvis:
             self.root.destroy()
     
     def _on_audio_level(self, level: AudioLevel):
-        """Callback for audio level updates from audio processor."""
+        """Callback para actualizaciones de nivel de audio desde audio processor."""
         with self.state_lock:
             self.gui_state.audio_level = level.rms
     
     def _update_gui_state(self, status: str = None, wake_active: bool = None):
-        """Thread-safe GUI state update."""
+        """Actualización hilo-safe del estado GUI."""
         with self.state_lock:
             if status is not None:
                 self.gui_state.status = status
@@ -313,11 +313,11 @@ class Jarvis:
                 self.gui_state.wake_word_active = wake_active
     
     def stop(self):
-        """Stop Jarvis."""
+        """Detener Jarvis."""
         if not self.running:
             return
         
-        self.logger.info("Stopping Jarvis...")
+        self.logger.info("Deteniendo Jarvis...")
         self.running = False
         self._animation_running = False
         
@@ -327,50 +327,50 @@ class Jarvis:
         self.tts.stop()
         self.tts.speak("Jarvis desactivado. ¡Hasta luego!", blocking=True)
         
-        # Close GUI
+        # Cerrar GUI
         if hasattr(self, 'root'):
             try:
                 self.root.after(0, lambda: (self.root.quit(), self.root.destroy()))
             except:
                 pass
         
-        self.logger.info("Jarvis stopped.")
+        self.logger.info("Jarvis detenido.")
     
     def _shutdown_callback(self):
-        """Callback for self-shutdown command."""
-        self.logger.info("Self-shutdown requested")
+        """Callback para comando de auto-shutdown."""
+        self.logger.info("Solicitud de auto-deshabilitación")
         self.stop()
     
     def _tts_callback(self, text: str):
-        """Callback for TTS with male voice (confirmations)."""
+        """Callback para TTS con voz masculina (confirmaciones)."""
         self._update_gui_state(status="Hablando")
         self.tts.speak_male(text, blocking=True)
         self._update_gui_state(status="Escuchando...")
     
     def _on_wake_word(self):
-        """Callback when wake word is detected."""
-        self.logger.info("Wake word detected!")
+        """Callback cuando se detecta la palabra de activación."""
+        self.logger.info("Palabra de activación detectada!")
         self._update_gui_state(status="¡Jarvis activado!", wake_active=True)
         self.tts.speak("¿Sí?")
-        # Reset wake animation after 1 second
+        # Resetear animación after 1 segundo
         threading.Timer(1.0, lambda: self._update_gui_state(wake_active=False)).start()
     
     def _on_command(self, text: str):
-        """Callback when a command is recognized after wake word."""
-        self.logger.info("Command received: %s", text)
+        """Callback cuando se reconoce un comando después de palabra de activación."""
+        self.logger.info("Comando recibido: %s", text)
         self._update_gui_state(status="Procesando...")
         
-        # Parse command
+        # Parsear comando
         parsed = self.parser.parse(text)
         if not parsed:
             self.tts.speak("No entendí el comando. Inténtalo de nuevo.")
             self._update_gui_state(status="Escuchando...")
             return
         
-        # Handle system confirmation if pending
+        # Manejar confirmación pendiente si aplica
         if self._pending_confirmation and parsed.action in ('search', 'open', 'close', 'system'):
-            # Treat as confirmation response
-            confirmed = any(word in text.lower() for word in ['sí', 'si', 'sí', 'claro', 'ok', 'dale', 'afirmativo', 'confirmo'])
+            # Tratar como respuesta de confirmación
+            confirmed = any(palabra in text.lower() for palabra in ['sí', 'si', 'claro', 'ok', 'dale', 'afirmativo', 'confirmo'])
             
             if confirmed:
                 success, message = self.executor.confirm_system_action(True)
@@ -387,17 +387,17 @@ class Jarvis:
                 self.tts.speak(f"Lo siento, {message.lower()}")
             return
         
-        # Execute command
+        # Ejecutar comando
         success, message = self.executor.execute(parsed)
         
-        # Handle system confirmation request
+        # Manejar solicitud de confirmación del sistema
         if parsed.action == 'system' and success and "¿Seguro" in message:
             self._pending_confirmation = True
             self._confirmation_action = parsed.target
             self._update_gui_state(status="Confirmación requerida")
-            # TTS already called via callback in executor
+            # TTS ya llamado via callback en executor
         else:
-            # Speak result
+            # Hablar resultado
             self._update_gui_state(status="Hablando")
             if success:
                 self.tts.speak(message)
@@ -407,8 +407,8 @@ class Jarvis:
 
 
 def main():
-    """Main entry point."""
-    # Change to script directory
+    """Punto de entrada principal."""
+    # Cambiar a directorio del script
     os.chdir(Path(__file__).parent)
     
     jarvis = Jarvis()
