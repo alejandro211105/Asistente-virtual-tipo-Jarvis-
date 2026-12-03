@@ -159,8 +159,16 @@ class AudioProcessor:
             # Obtener datos de audio sin procesar
             raw_data = audio.get_raw_data()
             # Calcular RMS (Root Mean Square) - normalizado a rango 0-1
-            rms = audioop.rms(raw_data, 2) / 32768.0  # Audio de 16 bits
+            rms_raw = audioop.rms(raw_data, 2)
+            rms = rms_raw / 32768.0  # Audio de 16 bits
             self._last_audio_level = min(rms * 10, 1.0)  # Escalar y limitar
+            
+            # Registrar TODO audio capturado, sea o no una instrucción
+            try:
+                duracion = len(raw_data) / (audio.sample_width * audio.sample_rate)
+            except Exception:
+                duracion = 0.0
+            self.logger.info("Audio capturado: %.1f s, nivel RMS %d", duracion, rms_raw)
             
             # Emitir nivel de audio para GUI
             if self.on_audio_level:
