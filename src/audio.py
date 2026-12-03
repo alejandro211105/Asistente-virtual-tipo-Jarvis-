@@ -64,8 +64,8 @@ class AudioProcessor:
         with self.microphone as source:
             self.recognizer.adjust_for_ambient_noise(source, duration=1)
         # Evitar umbrales excesivamente altos (p. ej. si calibró mientras sonaba TTS)
-        if self.recognizer.energy_threshold > 2000:
-            self.recognizer.energy_threshold = 2000
+        if self.recognizer.energy_threshold > 800:
+            self.recognizer.energy_threshold = 800
         self.recognizer.pause_threshold = 0.6
         self.recognizer.non_speaking_duration = 0.4
         self.logger.info("Audio calibrado (umbral energía: %.0f)", self.recognizer.energy_threshold)
@@ -109,6 +109,7 @@ class AudioProcessor:
                     # Ignorar lo capturado mientras Jarvis habla (evita bucles)
                     try:
                         if self.is_busy():
+                            self.logger.info("Audio ignorado: Jarvis está hablando")
                             continue
                     except Exception:
                         pass
@@ -204,7 +205,13 @@ class AudioProcessor:
                     self.on_command(text)
                     
         except sr.UnknownValueError:
-            pass  # Speech no entendida
+            # Se capturó voz pero Google no la entendió
+            try:
+                raw = audio.get_raw_data()
+                rms = audioop.rms(raw, 2)
+            except Exception:
+                rms = 0
+            self.logger.info("Voz capturada pero no entendida (RMS %d)", rms)
         except sr.RequestError as e:
             self.logger.error("Error en reconocimiento de speech: %s", e)
         except Exception as e:

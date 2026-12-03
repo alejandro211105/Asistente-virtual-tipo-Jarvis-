@@ -123,7 +123,7 @@ class Jarvis:
             on_wake_word=self._on_wake_word,
             on_command=self._on_command,
             on_audio_level=self._on_audio_level,
-            is_busy=lambda: self.tts.is_speaking
+            is_busy=self.tts.is_busy
         )
         self.audio_processor.start_listening()
         

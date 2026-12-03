@@ -5,6 +5,7 @@ import pyttsx3
 import threading
 import queue
 import logging
+import time
 from typing import Optional
 
 from .config import load_config
@@ -22,6 +23,7 @@ class TTS:
         self.logger = logging.getLogger(__name__)
         self._lock = threading.Lock()          # Serializa el uso del motor
         self._running = True
+        self._speaking_since = 0.0
         self._init_engine()
         self._worker = threading.Thread(target=self._speech_loop, daemon=True)
         self._worker.start()
@@ -72,10 +74,15 @@ class TTS:
         
         return True
     
+    def is_busy(self) -> bool:
+        """Indica si Jarvis está hablando (con protección ante bloqueos del motor)."""
+        return self.is_speaking and (time.time() - self._speaking_since < 20)
+    
     def _speak_blocking(self, text: str):
         """Hablar texto y esperar completación."""
         with self._lock:
             self.is_speaking = True
+            self._speaking_since = time.time()
             try:
                 self.engine.say(text)
                 self.engine.runAndWait()
@@ -97,6 +104,7 @@ class TTS:
             
             with self._lock:
                 self.is_speaking = True
+                self._speaking_since = time.time()
                 try:
                     self.engine.say(text)
                     self.engine.runAndWait()
@@ -175,6 +183,7 @@ class TTS:
         with self._lock:
             current_voice = None
             self.is_speaking = True
+            self._speaking_since = time.time()
             try:
                 current_voice = self.engine.getProperty('voice')
                 male_index, male_voice_id = self.find_male_voice()
