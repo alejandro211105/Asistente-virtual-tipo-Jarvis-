@@ -36,15 +36,16 @@ El programa quedará escuchando en segundo plano y mostrará una pequeña ventan
 
 ```
 Jarvis/
-├── jarvis.py           # Punto de entrada principal (programa de Windows)
+├── jarvis.py           # Punto de entrada principal
+├── index.html          # Interfaz web activa (SSE + visualizador)
+├── OPENCODE_CONTEXT.txt # Contexto de arquitectura para sesiones
 ├── config.yaml         # Archivo de configuración
 ├── requirements.txt    # Dependencias Python
 ├── setup.py            # Configuración del instalador
 ├── run.bat / run.ps1   # Scripts de inicio rápido
 ├── test_jarvis.py      # Tests de componentes
 ├── README.md           # Esta documentación
-├── LICENSE            # Licencia MIT
-└── .gitignore         # Archivos para ignorar en Git
+└── .gitignore          # Archivos para ignorar en Git
 
 └── src/
     ├── __init__.py
@@ -53,7 +54,16 @@ Jarvis/
     ├── commands.py     # Parser y ejecutor de comandos
     ├── apps.py         # Lanzador de aplicaciones/juegos
     ├── web.py          # Funcionalidad de búsqueda en web
+    ├── ui_web.py       # Servidor HTTP/SSE y ventana Edge
     └── tts.py          # Text-to-speech (voz masculina)
+```
+
+## Pruebas
+
+```powershell
+python -m compileall -q jarvis.py src test_jarvis.py
+python -c "import jarvis"
+python test_jarvis.py
 ```
 
 ## Configuración

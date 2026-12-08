@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Asistente de voz</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #020817;
+      background: radial-gradient(circle at 50% 45%, #0a2246 0%, #051229 48%, #020817 100%);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    #visualizer {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      cursor: pointer;
+      touch-action: manipulation;
+      z-index: 1;
+    }
+  </style>
+</head>
+<body>
+
+  <canvas id="visualizer"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('visualizer');
+      const ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
+
+      // ---------------------------------------------------------------
+      // Estados del asistente
+      // ---------------------------------------------------------------
+      const STATE_IDLE = 0;
+      const STATE_LISTENING = 1;
+      const STATE_SPEAKING = 2;
+      let currentState = STATE_IDLE;
+
+      // Servida por Jarvis (Python) => el estado llega por SSE y el
+      // micrófono lo gestiona el proceso de Python, no el navegador.
+      const CONNECTED = location.protocol === 'http:' || location.protocol === 'https:';
+      let externalEnergy = -1; // -1 = sin dato del servidor
+
+      // ---------------------------------------------------------------
+      // Geometría / buffers preasignados (Zero-GC)
+      // ---------------------------------------------------------------
+      const SEGMENTS = 160;
+      const POINT_COUNT = SEGMENTS + 1;
+
+      const xCoords = new Float32Array(POINT_COUNT);
+      const normXTable = new Float32Array(POINT_COUNT);
+      const envelopeTable = new Float32Array(POINT_COUNT);
+      const yBuffer = new Float32Array(POINT_COUNT);
+
+      // Partículas (Structure of Arrays)
+      const PARTICLE_COUNT = 30;
+      const pX = new Float32Array(PARTICLE_COUNT);
+      const pY = new Float32Array(PARTICLE_COUNT);
+      const pVx = new Float32Array(PARTICLE_COUNT);
+      const pVy = new Float32Array(PARTICLE_COUNT);
+      const pRadius = new Float32Array(PARTICLE_COUNT);
+      const pAlpha = new Float32Array(PARTICLE_COUNT);
+      const pPhase = new Float32Array(PARTICLE_COUNT);
+      const pType = new Uint8Array(PARTICLE_COUNT); // 1 = cian, 0 = magenta
+
+      // ---------------------------------------------------------------
+      // Dimensiones y escalado
+      // ---------------------------------------------------------------
+      let width = 0, height = 0, centerX = 0, centerY = 0, minDim = 0, dpr = 1;
+      let waveStartX = 0, waveEndX = 0, waveWidth = 0;
+      let scaleFactor = 1, spreadX = 0, spreadY = 0;
+      let particlesInitialized = false;
+
+      // ---------------------------------------------------------------
+      // Energía de audio (suavizada)
+      // ---------------------------------------------------------------
+      let currentEnergy = 0.28, targetEnergy = 0.28;
+      let lowBand = 0.24, midBand = 0.28, highBand = 0.20;
+
+      let time = 0, lastTimestamp = 0, rafId = 0;
+      let isPageVisible = !document.hidden;
+      let frameCount = 0;
+
+      // ---------------------------------------------------------------
+      // Web Audio (micrófono real)
+      // ---------------------------------------------------------------
+      let audioCtx = null, analyser = null, mediaSource = null, micStream = null;
+      let frequencyData = null, micAvailable = false;
+
+      // ---------------------------------------------------------------
+      // Caches de gradientes y sprites (solo se regeneran en resize)
+      // ---------------------------------------------------------------
+      let coreGlowGradient = null;
+      let axisGradient = null;
+      let coreGlowRadius = 0;
+      let cyanSprite = null;
+      let magentaSprite = null;
+
+      const RING_STYLE = 'rgba(150, 210, 255, 1)';
+      const AXIS_STYLE = 'rgba(0, 242, 254, 1)';
+
+      // ---------------------------------------------------------------
+      // Configuración inmutable de las 4 ondas
+      // ---------------------------------------------------------------
+      const WAVE_LAYERS = [
+        {
+          band: 0, baseAmp: 1.00, bandGain: 0.50,
+          freq1: 3.0, freq2: 5.2, freq3: 7.4,
+          speed1: 3.4, speed2: -2.7, speed3: 3.9,
+          phase: 0.6, lineWidth: 2.2, glowWidth: 7.0,
+          fillStops: [
+            'rgba(0,240,255,0)', 'rgba(0,240,255,0.20)',
+            'rgba(56,189,248,0.14)', 'rgba(2,132,199,0.06)', 'rgba(2,132,199,0)'
+          ],
+          strokeStops: [
+            'rgba(0,240,255,0.05)', 'rgba(0,240,255,0.95)',
+            'rgba(56,189,248,0.85)', 'rgba(2,132,199,0.45)', 'rgba(2,132,199,0.05)'
+          ],
+          fillGrad: null, strokeGrad: null
+        },
+        {
+          band: 1, baseAmp: 0.90, bandGain: 0.46,
+          freq1: 3.4, freq2: 6.0, freq3: 8.2,
+          speed1: -3.8, speed2: 2.9, speed3: -4.2,
+          phase: Math.PI, lineWidth: 2.0, glowWidth: 6.4,
+          fillStops: [
+            'rgba(244,114,182,0)', 'rgba(232,121,249,0.18)',
+            'rgba(244,114,182,0.13)', 'rgba(192,38,211,0.06)', 'rgba(192,38,211,0)'
+          ],
+          strokeStops: [
+            'rgba(244,114,182,0.05)', 'rgba(244,114,182,0.92)',
+            'rgba(232,121,249,0.85)', 'rgba(192,38,211,0.45)', 'rgba(192,38,211,0.05)'
+          ],
+          fillGrad: null, strokeGrad: null
+        },
+        {
+          band: 2, baseAmp: 0.80, bandGain: 0.52,
+          freq1: 4.6, freq2: 8.0, freq3: 11.5,
+          speed1: 4.4, speed2: -3.6, speed3: 4.9,
+          phase: 2.4, lineWidth: 1.8, glowWidth: 5.6,
+          fillStops: [
+            'rgba(129,140,248,0)', 'rgba(168,85,247,0.16)',
+            'rgba(129,140,248,0.12)', 'rgba(99,102,241,0.05)', 'rgba(99,102,241,0)'
+          ],
+          strokeStops: [
+            'rgba(129,140,248,0.05)', 'rgba(168,85,247,0.9)',
+            'rgba(129,140,248,0.85)', 'rgba(99,102,241,0.45)', 'rgba(99,102,241,0.05)'
+          ],
+          fillGrad: null, strokeGrad: null
+        },
+        {
+          band: 1, baseAmp: 0.68, bandGain: 0.34,
+          freq1: 5.5, freq2: 9.5, freq3: 13.5,
+          speed1: 3.0, speed2: -4.1, speed3: 5.4,
+          phase: 4.1, lineWidth: 1.1, glowWidth: 3.8,
+          fillStops: [
+            'rgba(224,242,254,0)', 'rgba(255,255,255,0.12)',
+            'rgba(224,242,254,0.09)', 'rgba(224,242,254,0.04)', 'rgba(224,242,254,0)'
+          ],
+          strokeStops: [
+            'rgba(224,242,254,0.04)', 'rgba(224,242,254,0.95)',
+            'rgba(255,255,255,0.95)', 'rgba(224,242,254,0.5)', 'rgba(224,242,254,0.04)'
+          ],
+          fillGrad: null, strokeGrad: null
+        }
+      ];
+
+      // ---------------------------------------------------------------
+      // Sprites de partículas (pre-renderizados, sin shadowBlur)
+      // ---------------------------------------------------------------
+      function createParticleSprite(coreColor, midColor) {
+        const size = 32;
+        const half = size * 0.5;
+        const off = document.createElement('canvas');
+        off.width = size;
+        off.height = size;
+        const octx = off.getContext('2d');
+        const g = octx.createRadialGradient(half, half, 0, half, half, half);
+        g.addColorStop(0, coreColor);
+        g.addColorStop(0.35, midColor);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        octx.fillStyle = g;
+        octx.fillRect(0, 0, size, size);
+        return off;
+      }
+
+      // ---------------------------------------------------------------
+      // Caches geométricos y de gradientes (se llaman SOLO en resize)
+      // ---------------------------------------------------------------
+      function rebuildCaches() {
+        waveWidth = width * 0.78;
+        waveStartX = centerX - waveWidth * 0.5;
+        waveEndX = waveStartX + waveWidth;
+
+        const rawScale = Math.min(width / 1000, height / 700);
+        scaleFactor = rawScale < 0.45 ? 0.45 : (rawScale > 1.85 ? 1.85 : rawScale);
+
+        spreadX = width * 0.44;
+        spreadY = height * 0.26;
+
+        // Coordenadas X y envolvente gaussiana * Hanning (0 en extremos)
+        for (let i = 0; i < POINT_COUNT; i++) {
+          const t = i / SEGMENTS;
+          const normX = (t - 0.5) * 2;
+          const gauss = Math.exp(-(normX * 2.15) * (normX * 2.15));
+          const hann = 0.5 - 0.5 * Math.cos(t * Math.PI * 2);
+          xCoords[i] = waveStartX + t * waveWidth;
+          normXTable[i] = normX;
+          envelopeTable[i] = gauss * hann;
+        }
+
+        // Gradientes de cada onda
+        for (let l = 0; l < WAVE_LAYERS.length; l++) {
+          const layer = WAVE_LAYERS[l];
+
+          const fg = ctx.createLinearGradient(waveStartX, centerY, waveEndX, centerY);
+          fg.addColorStop(0.0, layer.fillStops[0]);
+          fg.addColorStop(0.25, layer.fillStops[1]);
+          fg.addColorStop(0.5, layer.fillStops[2]);
+          fg.addColorStop(0.75, layer.fillStops[3]);
+          fg.addColorStop(1.0, layer.fillStops[4]);
+          layer.fillGrad = fg;
+
+          const sg = ctx.createLinearGradient(waveStartX, centerY, waveEndX, centerY);
+          sg.addColorStop(0.0, layer.strokeStops[0]);
+          sg.addColorStop(0.25, layer.strokeStops[1]);
+          sg.addColorStop(0.5, layer.strokeStops[2]);
+          sg.addColorStop(0.75, layer.strokeStops[3]);
+          sg.addColorStop(1.0, layer.strokeStops[4]);
+          layer.strokeGrad = sg;
+        }
+
+        // Eje central
+        axisGradient = ctx.createLinearGradient(waveStartX, centerY, waveEndX, centerY);
+        axisGradient.addColorStop(0, 'rgba(0,242,254,0)');
+        axisGradient.addColorStop(0.3, 'rgba(0,242,254,0.35)');
+        axisGradient.addColorStop(0.5, 'rgba(220,245,255,0.55)');
+        axisGradient.addColorStop(0.7, 'rgba(240,147,251,0.35)');
+        axisGradient.addColorStop(1, 'rgba(240,147,251,0)');
+
+        // Resplandor radial central
+        coreGlowRadius = minDim * 0.30;
+        coreGlowGradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, coreGlowRadius);
+        coreGlowGradient.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+        coreGlowGradient.addColorStop(0.55, 'rgba(120, 130, 250, 0.10)');
+        coreGlowGradient.addColorStop(1, 'rgba(168, 85, 247, 0.06)');
+
+        // Sprites de partículas
+        cyanSprite = createParticleSprite('rgba(200,252,255,1)', 'rgba(0,240,255,0.45)');
+        magentaSprite = createParticleSprite('rgba(255,215,250,1)', 'rgba(244,114,182,0.45)');
+      }
+
+      function resizeCanvas() {
+        const rect = canvas.getBoundingClientRect();
+        const newWidth = Math.max(1, Math.round(rect.width || window.innerWidth));
+        const newHeight = Math.max(1, Math.round(rect.height || window.innerHeight));
+        const newDpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        const prevWidth = width;
+        const prevHeight = height;
+
+        dpr = newDpr;
+        width = newWidth;
+        height = newHeight;
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        centerX = width * 0.5;
+        centerY = height * 0.5;
+        minDim = Math.min(width, height);
+
+        // Reubicar partículas proporcionalmente
+        if (particlesInitialized && prevWidth > 0 && prevHeight > 0) {
+          const ratioX = width / prevWidth;
+          const ratioY = height / prevHeight;
+          for (let i = 0; i < PARTICLE_COUNT; i++) {
+            pX[i] *= ratioX;
+            pY[i] *= ratioY;
+          }
+        }
+
+        rebuildCaches();
+      }
+
+      function initParticles() {
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const dist = Math.random();
+          pX[i] = centerX + Math.cos(angle) * spreadX * dist;
+          pY[i] = centerY + Math.sin(angle) * spreadY * dist;
+          pVx[i] = (Math.random() - 0.5) * 0.7;
+          pVy[i] = (Math.random() - 0.5) * 0.5 - 0.12;
+          pRadius[i] = 3 + Math.random() * 6;
+          pAlpha[i] = 0.22 + Math.random() * 0.6;
+          pPhase[i] = Math.random() * Math.PI * 2;
+          pType[i] = Math.random() > 0.45 ? 1 : 0;
+        }
+        particlesInitialized = true;
+      }
+
+      // ---------------------------------------------------------------
+      // Micrófono
+      // ---------------------------------------------------------------
+      async function enableMicrophone() {
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            micAvailable = false;
+            return false;
+          }
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            audioCtx = new AC();
+          }
+          if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+          if (!analyser) {
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 256;
+            analyser.smoothingTimeConstant = 0.8;
+            frequencyData = new Uint8Array(analyser.frequencyBinCount);
+          }
+
+          if (!micStream) {
+            micStream = await navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+            });
+            mediaSource = audioCtx.createMediaStreamSource(micStream);
+            mediaSource.connect(analyser);
+          }
+
+          micAvailable = true;
+          return true;
+        } catch (err) {
+          micAvailable = false;
+          return false;
+        }
+      }
+
+      function stopMicrophone() {
+        if (micStream) {
+          const tracks = micStream.getTracks();
+          for (let i = 0; i < tracks.length; i++) tracks[i].stop();
+          micStream = null;
+        }
+        if (mediaSource) {
+          try { mediaSource.disconnect(); } catch (e) {}
+          mediaSource = null;
+        }
+        micAvailable = false;
+      }
+
+      // Estado controlado desde Jarvis (o por el hook de pruebas).
+      function applyState(nextState) {
+        const state = nextState | 0;
+        if (state === currentState) return;
+        const wasListening = currentState === STATE_LISTENING;
+        currentState = state;
+        if (CONNECTED) return; // el micrófono lo gestiona Python
+        if (state === STATE_LISTENING) {
+          enableMicrophone();
+        } else if (wasListening) {
+          stopMicrophone();
+        }
+      }
+
+      async function cycleState() {
+        if (currentState === STATE_IDLE) {
+          currentState = STATE_LISTENING;
+          await enableMicrophone();
+        } else if (currentState === STATE_LISTENING) {
+          stopMicrophone();
+          currentState = STATE_SPEAKING;
+        } else {
+          stopMicrophone();
+          currentState = STATE_IDLE;
+        }
+      }
+
+      // En modo conectado el clic no cambia el estado: manda Jarvis.
+      if (!CONNECTED) {
+        canvas.addEventListener('click', cycleState);
+        window.addEventListener('keydown', function (e) {
+          if (e.code === 'Space' || e.code === 'Enter') {
+            e.preventDefault();
+            cycleState();
+          }
+        });
+      }
+
+      // ---------------------------------------------------------------
+      // Actualización de energía (sin asignaciones)
+      // ---------------------------------------------------------------
+      function updateEnergy() {
+        // Nivel real enviado por Jarvis (Python) mientras escucha.
+        if (CONNECTED && currentState === STATE_LISTENING && externalEnergy >= 0) {
+          const e = 0.22 + externalEnergy * 1.0;
+          targetEnergy = e > 1.2 ? 1.2 : (e < 0.2 ? 0.2 : e);
+          lowBand += (Math.max(externalEnergy * 1.25, 0.16) - lowBand) * 0.24;
+          midBand += (Math.max(externalEnergy * 1.55, 0.2) - midBand) * 0.28;
+          highBand += (Math.max(externalEnergy * 1.65, 0.14) - highBand) * 0.25;
+          return;
+        }
+        if (currentState === STATE_LISTENING && micAvailable && analyser && frequencyData) {
+          analyser.getByteFrequencyData(frequencyData);
+          const len = frequencyData.length;
+          const lowEnd = (len * 0.18) | 0;
+          const midEnd = (len * 0.55) | 0;
+          let lowSum = 0, midSum = 0, highSum = 0;
+          for (let i = 0; i < len; i++) {
+            const v = frequencyData[i] / 255;
+            if (i < lowEnd) lowSum += v;
+            else if (i < midEnd) midSum += v;
+            else highSum += v;
+          }
+          const rawLow = lowSum / lowEnd;
+          const rawMid = midSum / (midEnd - lowEnd);
+          const rawHigh = highSum / (len - midEnd);
+          const voice = rawMid * 1.5 > rawLow * 1.15 ? rawMid * 1.5 : rawLow * 1.15;
+          const clamped = voice * 1.4;
+          targetEnergy = clamped > 1.2 ? 1.2 : (clamped < 0.2 ? 0.2 : clamped);
+          lowBand += (Math.max(rawLow * 1.25, 0.16) - lowBand) * 0.24;
+          midBand += (Math.max(rawMid * 1.55, 0.2) - midBand) * 0.28;
+          highBand += (Math.max(rawHigh * 1.65, 0.14) - highBand) * 0.25;
+        } else if (currentState === STATE_LISTENING) {
+          // Fallback procedural (permiso denegado o sin micrófono)
+          const breath = Math.sin(time * 4.6) * 0.13 + Math.sin(time * 9.2) * 0.08;
+          const burst = Math.max(Math.sin(time * 3.1) * Math.cos(time * 7.3), 0) * 0.4;
+          targetEnergy = 0.34 + breath + burst;
+          lowBand = 0.32 + Math.sin(time * 4.0) * 0.14;
+          midBand = targetEnergy * 1.1;
+          highBand = 0.28 + Math.cos(time * 8.0) * 0.14;
+        } else if (currentState === STATE_SPEAKING) {
+          // Cadencia vocal: frase + sílabas + micro-pausas
+          const phrase = 0.5 + 0.5 * Math.sin(time * 2.2);
+          const sylA = Math.abs(Math.sin(time * 13.0));
+          const sylB = Math.abs(Math.sin(time * 8.5 + 1.0));
+          const microPause = Math.sin(time * 1.7) > -0.25 ? 1.0 : 0.18;
+          const cadence = (sylA * 0.6 + sylB * 0.4) * phrase * microPause;
+          targetEnergy = 0.22 + cadence * 0.85;
+          lowBand = 0.28 + sylB * 0.46 * phrase;
+          midBand = 0.32 + sylA * 0.7 * phrase;
+          highBand = 0.22 + Math.abs(Math.sin(time * 16.5)) * 0.46 * phrase;
+        } else {
+          // IDLE: reposo activo
+          const gentle = Math.sin(time * 2.9) * 0.05 + Math.cos(time * 4.6) * 0.03;
+          targetEnergy = 0.28 + gentle;
+          lowBand += (0.24 - lowBand) * 0.14;
+          midBand += (0.28 - midBand) * 0.14;
+          highBand += (0.20 - highBand) * 0.14;
+        }
+
+        currentEnergy += (targetEnergy - currentEnergy) * 0.22;
+      }
+
+      // ---------------------------------------------------------------
+      // Dibujo
+      // ---------------------------------------------------------------
+      function drawCoreGlow() {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.55 + currentEnergy * 0.45;
+        ctx.fillStyle = coreGlowGradient;
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, coreGlowRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawRings() {
+        const baseRadius = minDim * 0.13;
+        const stepRadius = minDim * 0.058;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = RING_STYLE;
+
+        for (let i = 0; i < 5; i++) {
+          const pulse = Math.sin(time * 3.4 - i * 0.62) * (minDim * 0.006) * (0.5 + currentEnergy);
+          const radius = baseRadius + i * stepRadius + pulse + currentEnergy * (minDim * 0.02 * (i + 1));
+          let alpha = (0.16 - i * 0.028) * (0.65 + currentEnergy * 0.6);
+          if (alpha < 0.012) alpha = 0.012;
+
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = (1.7 - i * 0.2) * scaleFactor;
+          if (ctx.lineWidth < 0.4) ctx.lineWidth = 0.4;
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function drawWaves() {
+        const maxBaseAmp = height * 0.22 * currentEnergy;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        for (let l = 0; l < WAVE_LAYERS.length; l++) {
+          const layer = WAVE_LAYERS[l];
+          const bandEnergy = layer.band === 0 ? lowBand : (layer.band === 1 ? midBand : highBand);
+          const maxAmp = maxBaseAmp * (layer.baseAmp + bandEnergy * layer.bandGain);
+          const scaledGlow = layer.glowWidth * scaleFactor;
+          const scaledLine = layer.lineWidth * scaleFactor;
+
+          const p1 = time * layer.speed1 + layer.phase;
+          const p2 = time * layer.speed2 + layer.phase * 1.7;
+          const p3 = time * layer.speed3;
+          const f1 = layer.freq1, f2 = layer.freq2, f3 = layer.freq3;
+
+          for (let i = 0; i < POINT_COUNT; i++) {
+            const nx = normXTable[i];
+            const env = envelopeTable[i];
+            const w = (
+              Math.sin(nx * f1 + p1) +
+              Math.sin(nx * f2 + p2) * 0.55 +
+              Math.cos(nx * f3 + p3) * 0.3
+            ) * 0.54054; // 1 / 1.85
+            yBuffer[i] = centerY + w * maxAmp * env;
+          }
+
+          // 1. Relleno translúcido bajo la curva
+          ctx.beginPath();
+          ctx.moveTo(xCoords[0], centerY);
+          for (let i = 0; i < POINT_COUNT; i++) {
+            ctx.lineTo(xCoords[i], yBuffer[i]);
+          }
+          ctx.lineTo(xCoords[POINT_COUNT - 1], centerY);
+          ctx.closePath();
+          ctx.fillStyle = layer.fillGrad;
+          ctx.fill();
+
+          // 2. Glow exterior (trazo ancho semitransparente)
+          ctx.beginPath();
+          ctx.moveTo(xCoords[0], yBuffer[0]);
+          for (let i = 1; i < POINT_COUNT; i++) {
+            ctx.lineTo(xCoords[i], yBuffer[i]);
+          }
+          ctx.strokeStyle = layer.strokeGrad;
+          ctx.globalAlpha = 0.3;
+          ctx.lineWidth = scaledGlow;
+          ctx.stroke();
+
+          // 3. Filo luminoso central (trazo fino brillante)
+          ctx.globalAlpha = 1.0;
+          ctx.lineWidth = scaledLine;
+          ctx.stroke();
+        }
+
+        // Eje central horizontal
+        ctx.globalAlpha = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(waveStartX, centerY);
+        ctx.lineTo(waveEndX, centerY);
+        ctx.strokeStyle = axisGradient;
+        ctx.lineWidth = 1.1 * scaleFactor;
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function drawParticles() {
+        const speedMult = (1 + currentEnergy * 2.0) * scaleFactor;
+        const alphaEnergy = 0.6 + currentEnergy * 0.55;
+        const scaleEnergy = (0.85 + currentEnergy * 0.4) * scaleFactor;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+          const phase = pPhase[i];
+          let x = pX[i] + pVx[i] * speedMult;
+          let y = pY[i] + pVy[i] * speedMult + Math.sin(time * 4.0 + phase) * 0.24 * scaleFactor;
+
+          const dx = x - centerX;
+          const dy = y - centerY;
+          if (dx > spreadX || dx < -spreadX || dy > spreadY || dy < -spreadY) {
+            const angle = Math.random() * Math.PI * 2;
+            const dist = Math.random() * 0.65;
+            x = centerX + Math.cos(angle) * spreadX * dist;
+            y = centerY + Math.sin(angle) * spreadY * dist;
+          }
+
+          pX[i] = x;
+          pY[i] = y;
+
+          const twinkle = 0.5 + 0.5 * Math.sin(time * 6.0 + phase);
+          let alpha = pAlpha[i] * twinkle * alphaEnergy;
+          if (alpha > 1) alpha = 1;
+          const size = pRadius[i] * scaleEnergy * 2;
+          const halfSize = size * 0.5;
+
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(
+            pType[i] === 1 ? cyanSprite : magentaSprite,
+            x - halfSize, y - halfSize, size, size
+          );
+        }
+
+        ctx.restore();
+      }
+
+      // ---------------------------------------------------------------
+      // Bucle principal
+      // ---------------------------------------------------------------
+      function animate(timestamp) {
+        if (!isPageVisible) { rafId = 0; return; }
+
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        let dt = (timestamp - lastTimestamp) * 0.001;
+        lastTimestamp = timestamp;
+        if (dt > 0.05) dt = 0.05;
+        else if (dt < 0) dt = 0;
+
+        time += dt;
+
+        ctx.clearRect(0, 0, width, height);
+        updateEnergy();
+        drawCoreGlow();
+        drawRings();
+        drawWaves();
+        drawParticles();
+
+        frameCount++;
+        rafId = requestAnimationFrame(animate);
+      }
+
+      function handleVisibility() {
+        isPageVisible = !document.hidden;
+        if (isPageVisible) {
+          lastTimestamp = 0;
+          if (!rafId) rafId = requestAnimationFrame(animate);
+        } else if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      }
+
+      document.addEventListener('visibilitychange', handleVisibility);
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('orientationchange', resizeCanvas);
+      window.addEventListener('beforeunload', function () {
+        stopMicrophone();
+        if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(resizeCanvas);
+        ro.observe(document.documentElement);
+      }
+
+      resizeCanvas();
+      initParticles();
+
+      // ---------------------------------------------------------------
+      // Puente con Jarvis (Python): estado y nivel por Server-Sent Events
+      // ---------------------------------------------------------------
+      if (CONNECTED) {
+        const events = new EventSource('/events');
+        events.onmessage = function (event) {
+          try {
+            const data = JSON.parse(event.data);
+            if (typeof data.state === 'number') applyState(data.state);
+            if (typeof data.level === 'number') externalEnergy = data.level;
+            document.title = data.text ? 'Jarvis · ' + data.text : 'Jarvis';
+          } catch (e) { /* mensaje inválido: ignorar */ }
+        };
+      }
+
+      // Hooks de test (no interfieren con el render)
+      window.__assistantSetState = applyState;
+      window.__assistantUI = {
+        getState: function () { return currentState; },
+        getFrameCount: function () { return frameCount; },
+        getEnergy: function () { return currentEnergy; },
+        isMicAvailable: function () { return micAvailable; },
+        isConnected: function () { return CONNECTED; }
+      };
+
+      rafId = requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

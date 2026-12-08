@@ -14,6 +14,12 @@ tts:
   volume: 0.9
   voice_index: 0  # 0 for default, change for different voices
 
+# Interface settings
+ui:
+  mode: "web"      # "web" = index.html con Edge; "tk" = ventana Tkinter clásica
+  width: 550       # un cuarto del tamaño anterior (1100x760)
+  height: 380
+
 # Application paths (Windows)
 apps:
   # Browsers
@@ -88,6 +94,11 @@ commands:
 # Logging
 logging:
   level: "INFO"
-  file: "jarvis.log"
+  file: "logs/logs_{timestamp}.log"
   max_size_mb: 10
   backup_count: 3
+
+# Graphics
+graphics:
+  html: "graphics/index.html"
+  background: "graphics/Interfaz.png"

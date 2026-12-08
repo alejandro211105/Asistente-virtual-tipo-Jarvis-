@@ -7,7 +7,7 @@ import queue
 import time
 import logging
 import audioop
-from typing import Optional, Callable
+from typing import Callable
 from dataclasses import dataclass
 
 from .config import load_config
@@ -32,13 +32,13 @@ class AudioLevel:
 
 class AudioProcessor:
     """Procesa la captura de audio, detección de palabra de activación y reconocimiento de voz."""
-    
-    def __init__(self, config: AudioConfig, on_wake_word: Callable[[], None], 
+
+    def __init__(self, config: AudioConfig, on_wake_word: Callable[[], None],
                  on_command: Callable[[str], None],
                  on_audio_level: Callable[[AudioLevel], None] = None,
                  is_busy: Callable[[], bool] = None):
         """Inicializar el procesador de audio.
-        
+
         Args:
             config: Configuración de audio
             on_wake_word: Callback cuando se detecta la palabra de activación
@@ -59,7 +59,8 @@ class AudioProcessor:
         self.audio_queue = queue.Queue(maxsize=3)
         self.logger = logging.getLogger(__name__)
         self._last_audio_level = 0.0
-        
+        self._wake_word_cooldown_until = 0.0  # Timestamp hasta el que ignorar audio tras wake word
+
         # Ajustar para ruido ambiental
         with self.microphone as source:
             self.recognizer.adjust_for_ambient_noise(source, duration=1)
@@ -68,8 +69,10 @@ class AudioProcessor:
             self.recognizer.energy_threshold = 800
         self.recognizer.pause_threshold = 0.6
         self.recognizer.non_speaking_duration = 0.4
+        # Evitar bloqueos largos si la red/Google tarda (timeout de operación)
+        self.recognizer.operation_timeout = 8
         self.logger.info("Audio calibrado (umbral energía: %.0f)", self.recognizer.energy_threshold)
-    
+
     def start_listening(self):
         """Iniciar el hilo de escucha en segundo plano."""
         self.is_listening = True
@@ -78,7 +81,7 @@ class AudioProcessor:
         self.process_thread = threading.Thread(target=self._process_loop, daemon=True)
         self.process_thread.start()
         self.logger.info("Inicio de escucha de palabra de activación: '%s'", self.config.wake_word)
-    
+
     def stop_listening(self):
         """Detener el hilo de escucha."""
         self.is_listening = False
@@ -88,8 +91,10 @@ class AudioProcessor:
             pass
         if hasattr(self, 'listen_thread'):
             self.listen_thread.join(timeout=2)
+        if hasattr(self, 'process_thread'):
+            self.process_thread.join(timeout=2)
         self.logger.info("Detención de escucha")
-    
+
     def _listen_loop(self):
         """Bucle principal de escucha: mantiene el micrófono abierto y encola audio."""
         try:
@@ -102,10 +107,10 @@ class AudioProcessor:
                         if self.on_audio_level:
                             self.on_audio_level(AudioLevel(rms=0.0, timestamp=time.time()))
                         continue
-                    
+
                     # Calcular nivel de audio para visualización
                     self._calculate_audio_level(audio)
-                    
+
                     # Ignorar lo capturado mientras Jarvis habla (evita bucles)
                     try:
                         if self.is_busy():
@@ -113,7 +118,11 @@ class AudioProcessor:
                             continue
                     except Exception:
                         pass
-                    
+
+                    # Ignorar audio durante cooldown post-wake-word (1.5s)
+                    if time.time() < self._wake_word_cooldown_until:
+                        continue
+
                     # Encolar para procesamiento secuencial (evita reconocimientos solapados)
                     try:
                         self.audio_queue.put_nowait(audio)
@@ -128,7 +137,7 @@ class AudioProcessor:
                             pass
         except Exception as e:
             self.logger.error("Error en bucle de escucha: %s", e)
-    
+
     def _process_loop(self):
         """Procesa el audio de uno en uno, sin solapar reconocimientos."""
         while self.is_listening:
@@ -136,22 +145,22 @@ class AudioProcessor:
                 audio = self.audio_queue.get(timeout=0.2)
             except queue.Empty:
                 continue
-            
+
             if audio is None:
                 break
-            
+
             # Ignorar lo capturado mientras Jarvis habla (evita bucles)
             try:
                 if self.is_busy():
                     continue
             except Exception:
                 pass
-            
+
             self._process_audio(audio)
-    
+
     def _calculate_audio_level(self, audio: sr.AudioData):
         """Calcular el nivel RMS de audio para visualización.
-        
+
         Args:
             audio: Datos de audio capturados
         """
@@ -162,38 +171,46 @@ class AudioProcessor:
             rms_raw = audioop.rms(raw_data, 2)
             rms = rms_raw / 32768.0  # Audio de 16 bits
             self._last_audio_level = min(rms * 10, 1.0)  # Escalar y limitar
-            
+
             # Registrar TODO audio capturado, sea o no una instrucción
             try:
                 duracion = len(raw_data) / (audio.sample_width * audio.sample_rate)
             except Exception:
                 duracion = 0.0
-            self.logger.info("Audio capturado: %.1f s, nivel RMS %d", duracion, rms_raw)
-            
+            self.logger.debug("Audio capturado: %.1f s, nivel RMS %d", duracion, rms_raw)
+
             # Emitir nivel de audio para GUI
             if self.on_audio_level:
                 self.on_audio_level(AudioLevel(rms=self._last_audio_level, timestamp=time.time()))
         except Exception:
             pass
-    
+
     def _find_wake_word(self, text: str):
         """Devuelve la variante de la palabra de activación encontrada, o None."""
-        variantes = [
+        variantes = list(dict.fromkeys([
             self.config.wake_word.lower(),
             'jarvis', 'yarvis', 'jarbis', 'javis', 'jarvi',
             'harvis', 'jarvy', 'yarbis', 'jarvez',
-        ]
+            'jarv', 'jarvi', 'jarvito', 'jarvita', 'javis', 'jarvez',
+            'yarvi', 'harvi', 'garvis', 'karvis', 'tarvis',
+            'jar', 'jrv', 'jav', 'harv', 'yarv',
+        ]))
         for variante in variantes:
             if variante and variante in text:
                 return variante
         return None
-    
+
     def _process_audio(self, audio: sr.AudioData):
         """Procesar el audio capturado en busca de palabra de activación o comando."""
+        # Verificar cooldown post-wake-word (1.5s para que termine eco TTS)
+        if time.time() < self._wake_word_cooldown_until:
+            self.logger.debug("Ignorando audio en cooldown post-wake-word")
+            return
+
         try:
             text = self.recognizer.recognize_google(audio, language=self.config.language).lower()
             self.logger.info("Reconocido: %s", text)
-            
+
             if not self.wake_word_detected:
                 # Verificar palabra de activación (incluye variantes de reconocimiento)
                 wake = self._find_wake_word(text)
@@ -201,6 +218,8 @@ class AudioProcessor:
                     self.wake_word_detected = True
                     self.logger.info("Palabra de activación detectada!")
                     self.on_wake_word()
+                    # Cooldown 1.5s tras detectar wake word para evitar captar eco TTS
+                    self._wake_word_cooldown_until = time.time() + 1.5
                     # Si la misma frase trae el comando, procesarlo de inmediato
                     resto = text.split(wake, 1)[1].strip()
                     if resto:
@@ -211,7 +230,7 @@ class AudioProcessor:
                 self.wake_word_detected = False
                 if text.strip():
                     self.on_command(text)
-                    
+
         except sr.UnknownValueError:
             # Se capturó voz pero Google no la entendió
             try:
@@ -226,7 +245,7 @@ class AudioProcessor:
             self.logger.error("Error procesando audio: %s", e)
 
 
-def create_audio_processor(on_wake_word: Callable[[], None], 
+def create_audio_processor(on_wake_word: Callable[[], None],
                           on_command: Callable[[str], None],
                           on_audio_level: Callable[[AudioLevel], None] = None,
                           is_busy: Callable[[], bool] = None) -> AudioProcessor:
