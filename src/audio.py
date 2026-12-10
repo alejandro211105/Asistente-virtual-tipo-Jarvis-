@@ -60,6 +60,7 @@ class AudioProcessor:
         self.logger = logging.getLogger(__name__)
         self._last_audio_level = 0.0
         self._wake_word_cooldown_until = 0.0  # Timestamp hasta el que ignorar audio tras wake word
+        self._force_listen = False  # Flag para escucha forzada (hotkey)
 
         # Ajustar para ruido ambiental
         with self.microphone as source:
@@ -211,6 +212,14 @@ class AudioProcessor:
             text = self.recognizer.recognize_google(audio, language=self.config.language).lower()
             self.logger.info("Reconocido: %s", text)
 
+            # Modo escucha forzada (hotkey Right Ctrl) - tratar audio directo como comando
+            if self._force_listen:
+                self._force_listen = False
+                self.logger.info("Procesando comando forzado (hotkey): %s", text)
+                if text.strip():
+                    self.on_command(text)
+                return
+
             if not self.wake_word_detected:
                 # Verificar palabra de activación (incluye variantes de reconocimiento)
                 wake = self._find_wake_word(text)
@@ -243,6 +252,20 @@ class AudioProcessor:
             self.logger.error("Error en reconocimiento de speech: %s", e)
         except Exception as e:
             self.logger.error("Error procesando audio: %s", e)
+
+    def force_listen(self):
+        """Fuerza la escucha del próximo audio como comando (bypass wake word).
+        Usado por hotkey Right Ctrl.
+        """
+        if self.is_listening and not self.wake_word_detected:
+            self._force_listen = True
+            self.logger.info("Modo escucha forzada activado (hotkey)")
+            # Simular wake word para UI pero sin respuesta hablada
+            self.on_wake_word()
+
+    def _reset_force_listen(self):
+        """Resetea el flag de escucha forzada."""
+        self._force_listen = False
 
 
 def create_audio_processor(on_wake_word: Callable[[], None],

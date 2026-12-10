@@ -1,0 +1,136 @@
+CONTEXTO DE SESIÓN OPENCODE - PROYECTO JARVIS
+==============================================
+Fecha: 08-09/12/2026
+Directorio: C:\Users\Alejandro\Desktop\Proyectos\Jarvis
+
+==============================================
+RESUMEN DE CAMBIOS REALIZADOS
+==============================================
+
+1. REORGANIZACIÓN DE ARCHIVOS
+-----------------------------
+- Movidos index.html e Interfaz.png → carpeta graphics/
+- Eliminados: run.bat, run.ps1, setup.py, Jarvis.spec (original), requirements.txt (original), OPENCODE_CONTEXT.txt
+- Creada carpeta logs/ (se genera en runtime)
+
+2. EJECUTABLE STANDALONE (.exe)
+-------------------------------
+- launcher.py: wrapper para primera ejecución (crea .jarvis_installed)
+- Jarvis.spec actualizado con:
+  * console=False (sin terminal)
+  * icon='graphics/icon.ico' (icono personalizado)
+  * datas: config.yaml, src/, graphics/, requirements.txt
+  * hiddenimports: todas las dependencias necesarias
+- PyInstaller genera dist/Jarvis.exe (~59 MB)
+- Copiado a raíz del proyecto como Jarvis.exe
+
+3. ICONO PERSONALIZADO
+----------------------
+- Descargado de Icons8 (robot IA moderno)
+- graphics/icon.png (512x512 RGBA)
+- graphics/icon.ico (10 tamaños: 16,20,24,32,40,48,64,96,128,256)
+- graphics/favicon.ico (16,32,48)
+- graphics/manifest.json (PWA)
+- index.html actualizado con <link rel="icon"> y manifest
+
+4. LOGGING MEJORADO
+-------------------
+- _setup_logging() en jarvis.py:
+  * Archivos timestampados: logs/logs_YYYYMMDD_HHMMSS.log
+  * Directorio logs/ en directorio del exe (config_dir)
+  * Sin salida por consola (silencioso)
+  * Silenciadas librerías ruidosas (CRITICAL level)
+
+5. HOTKEY GLOBAL (Right Ctrl)
+-----------------------------
+- Al presionar Ctrl derecho → activa escucha inmediata SIN wake word
+- Implementación en jarvis.py + src/audio.py:
+  * Ventana oculta Win32 en hilo principal para RegisterHotKey
+  * WM_HOTKEY (0x0312) con ID 0x1234, VK_RCONTROL (0xA3)
+  * Bucle de mensajes en hilo daemon (PumpMessages)
+  * Callback _on_hotkey_activated() → force_listen() en AudioProcessor
+  * AudioProcessor._force_listen flag → bypass wake word
+  * UI muestra "¡Escucha activada!" sin respuesta hablada
+- Desregistrado en stop() con UnregisterHotKey
+
+6. INTERFAZ WEB (index.html + ui_web.py)
+----------------------------------------
+- Servidor HTTP local + SSE en puerto efímero
+- Edge en modo --app= (ventana sin barra, 550x380)
+- Visualizador canvas: ondas, partículas, anillos, núcleo
+- Estados: IDLE(0), LISTENING(1), SPEAKING(2) via SSE
+- ui_web.py: project_dir explícito (compatible _MEIPASS)
+
+7. ESTRUCTURA FINAL DEL PROYECTO
+--------------------------------
+Jarvis/
+├── Jarvis.exe              # 59 MB - standalone, sin consola, icono robot IA
+├── config.yaml             # Configuración
+├── jarvis.py               # Punto de entrada principal
+├── launcher.py             # Wrapper primera ejecución
+├── requirements.txt        # Dependencias (para rebuild)
+├── Jarvis.spec             # Spec PyInstaller
+├── README.md
+├── test_jarvis.py
+├── graphics/
+│   ├── index.html          # Interfaz web + favicon + manifest
+│   ├── Interfaz.png        # Fallback Tkinter
+│   ├── icon.png            # PNG 512x512 (source)
+│   ├── icon.ico            # ICO multi-size (exe + Tkinter)
+│   ├── favicon.ico         # ICO 16-48px (web)
+│   └── manifest.json       # PWA manifest
+├── src/
+│   ├── __init__.py
+│   ├── config.py
+│   ├── audio.py            # AudioProcessor + hotkey support
+│   ├── commands.py
+│   ├── apps.py
+│   ├── web.py
+│   ├── tts.py
+│   └── ui_web.py           # Servidor HTTP/SSE + Edge
+└── logs/                   # Runtime: logs_YYYYMMDD_HHMMSS.log
+
+==============================================
+COMANDOS PARA REBUILD
+==============================================
+python -m venv venv
+venv\Scripts\pip.exe install SpeechRecognition pyttsx3 pyaudio pyyaml psutil pywin32 pyautogui pillow pyinstaller
+venv\Scripts\pyinstaller.exe Jarvis.spec --clean
+copy dist\Jarvis.exe Jarvis.exe
+cmd /c "rmdir /s /q dist build venv __pycache__ 2>nul"
+
+==============================================
+GITHUB
+==============================================
+Repo: https://github.com/alejandro211105/Asistente-virtual-tipo-Jarvis-
+Último commit: "Reorganización: graphics/, launcher.py, logs/, .exe standalone"
+
+==============================================
+FUNCIONAMIENTO
+==============================================
+1. Doble clic en Jarvis.exe (o acceso directo en barra de tareas)
+2. Primera ejecución: crea .jarvis_installed + logs/
+3. Se abre Edge en modo app con visualizador
+4. Di "Jarvis" + comando (ej: "abre bloc de notas")
+5. O presiona Ctrl DERECHO → escucha inmediata sin "Jarvis"
+6. Cierra ventana Edge → cierre limpio
+
+==============================================
+ARCHIVOS CLAVE MODIFICADOS
+==============================================
+- jarvis.py: logging, hotkey, _register_hotkey, _hotkey_wnd_proc, stop()
+- src/audio.py: _force_listen, force_listen(), _process_audio()
+- src/ui_web.py: project_dir, logger, logging en start()
+- launcher.py: silencioso, sin prints
+- Jarvis.spec: console=False, icon, datas, hiddenimports
+- graphics/index.html: favicon, manifest, title="Jarvis"
+
+==============================================
+NOTAS TÉCNICAS
+==============================================
+- Hotkey solo funciona en Windows (pywin32)
+- Ventana oculta debe crearse en hilo principal para RegisterHotKey
+- PumpMessages() en hilo daemon separado
+- _MEIPASS usado para recursos en exe (graphics/, config.yaml)
+- config.yaml y logs/ en directorio del exe (persistente)
+- requirements.txt incluido en exe para compatibilidad

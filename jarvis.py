@@ -17,6 +17,15 @@ from pathlib import Path
 import tkinter as tk
 from PIL import Image
 
+# Hotkey global (Right Ctrl) - Windows API
+try:
+    import win32api
+    import win32con
+    import win32gui
+    HOTKEY_AVAILABLE = True
+except ImportError:
+    HOTKEY_AVAILABLE = False
+
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
@@ -25,6 +34,10 @@ from src.audio import create_audio_processor, AudioLevel
 from src.commands import create_parser, create_executor
 from src.tts import create_tts
 from src.ui_web import WebInterface, STATE_IDLE, STATE_LISTENING, STATE_SPEAKING
+
+# Hotkey ID único
+HOTKEY_ID = 0x1234
+VK_RCONTROL = 0xA3  # Right Control key
 
 
 @dataclass
@@ -70,8 +83,76 @@ class Jarvis:
         signal.signal(signal.SIGINT, self._signal_handler)
         signal.signal(signal.SIGTERM, self._signal_handler)
 
+        # Hotkey global (Right Ctrl) - solo en Windows con pywin32
+        self._hotkey_registered = False
+        self._hotkey_thread = None
+        if HOTKEY_AVAILABLE:
+            self._register_hotkey()
+
+    def _register_hotkey(self):
+        """Registra hotkey global Right Ctrl para activar escucha sin wake word."""
+        try:
+            self._hotkey_hwnd = None
+            # Crear ventana y registrar hotkey en ESTE hilo (main thread)
+            wc = win32gui.WNDCLASS()
+            wc.lpfnWndProc = self._hotkey_wnd_proc
+            wc.lpszClassName = "JarvisHotkeyWindow"
+            wc.hInstance = win32api.GetModuleHandle(None)
+            class_atom = win32gui.RegisterClass(wc)
+            self._hotkey_hwnd = win32gui.CreateWindow(
+                class_atom, "JarvisHotkey", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None
+            )
+            
+            if self._hotkey_hwnd:
+                result = win32gui.RegisterHotKey(self._hotkey_hwnd, HOTKEY_ID, 0, VK_RCONTROL)
+                if result:
+                    self._hotkey_registered = True
+                    self.logger.info("Hotkey Right Ctrl registrado correctamente")
+                    # Iniciar bucle de mensajes en hilo separado
+                    self._hotkey_thread = threading.Thread(target=self._hotkey_message_loop, daemon=True)
+                    self._hotkey_thread.start()
+                else:
+                    self.logger.warning("No se pudo registrar hotkey Right Ctrl (¿ya en uso?)")
+        except Exception as e:
+            self.logger.warning(f"Error registrando hotkey: {e}")
+
+    def _hotkey_message_loop(self):
+        """Bucle de mensajes para recibir WM_HOTKEY."""
+        try:
+            win32gui.PumpMessages()
+        except Exception as e:
+            self.logger.error(f"Error en hotkey message loop: {e}")
+
+    def _hotkey_wnd_proc(self, hwnd, msg, wparam, lparam):
+        """Procesa mensajes de la ventana oculta - WM_HOTKEY."""
+        if msg == win32con.WM_HOTKEY and wparam == HOTKEY_ID:
+            # Hotkey presionado - activar escucha inmediata
+            self.logger.info("Hotkey Right Ctrl detectado - activando escucha")
+            self._on_hotkey_activated()
+            return 0
+        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+    def _on_hotkey_activated(self):
+        """Callback cuando se presiona Right Ctrl - inicia escucha directa."""
+        if not self.running or not self.audio_processor:
+            return
+        # Solo activar si no está ya hablando o procesando
+        with self.state_lock:
+            current_status = self.gui_state.status
+        if current_status in ("Hablando", "Procesando...", "Confirmación requerida"):
+            return
+        # Simular wake word detectada pero sin respuesta hablada
+        self._update_gui_state(status="¡Escucha activada!", wake_active=True)
+        threading.Timer(1.0, lambda: self._update_gui_state(wake_active=False)).start()
+        # Forzar al audio processor a escuchar un comando (bypass wake word)
+        if hasattr(self.audio_processor, 'force_listen'):
+            self.audio_processor.force_listen()
+        else:
+            # Fallback: simular detección de wake word
+            self._on_wake_word()
+
     def _setup_logging(self):
-        """Configurar registro: archivo timestampado en carpeta logs/, sin salida por consola."""
+        """Configurar registro: solo archivo timestampado en carpeta logs/, sin salida por consola."""
         log_config = self.config.get('logging', {})
         level = getattr(logging, log_config.get('level', 'INFO'))
 
@@ -99,17 +180,18 @@ class Jarvis:
 
         handlers = [file_handler]
 
-        # Root logger
+        # Root logger - solo archivo, sin consola
         root_logger = logging.getLogger()
         root_logger.setLevel(level)
-        root_logger.handlers = handlers  # Reemplazar handlers
+        root_logger.handlers = handlers
 
-        # Reducir ruido de bibliotecas
-        logging.getLogger('speech_recognition').setLevel(logging.ERROR)
-        logging.getLogger('urllib3').setLevel(logging.ERROR)
-        logging.getLogger('pyttsx3').setLevel(logging.ERROR)
-
-        self.logger.info("Log iniciado en: %s", log_file)
+        # Silenciar TODAS las bibliotecas ruidosas
+        logging.getLogger('speech_recognition').setLevel(logging.CRITICAL)
+        logging.getLogger('urllib3').setLevel(logging.CRITICAL)
+        logging.getLogger('pyttsx3').setLevel(logging.CRITICAL)
+        logging.getLogger('comtypes').setLevel(logging.CRITICAL)
+        logging.getLogger('PIL').setLevel(logging.CRITICAL)
+        logging.getLogger('asyncio').setLevel(logging.CRITICAL)
 
     def _signal_handler(self, signum, frame):
         """Manejar señales de shutdown."""
@@ -192,6 +274,17 @@ class Jarvis:
             self.root.configure(bg='#0d0d1a')
             self.root.attributes('-topmost', True)
             self.root.attributes('-alpha', 0.95)
+
+            # Icono de la ventana (funciona en script y en exe)
+            try:
+                if getattr(sys, 'frozen', False):
+                    icon_path = Path(sys._MEIPASS) / 'graphics' / 'icon.ico'
+                else:
+                    icon_path = Path(__file__).parent / 'graphics' / 'icon.ico'
+                if icon_path.is_file():
+                    self.root.iconbitmap(str(icon_path))
+            except Exception:
+                pass
 
             # Centrar ventana
             self.root.update_idletasks()
@@ -681,6 +774,14 @@ class Jarvis:
         self._animation_running = False
 
         self.logger.info("Deteniendo Jarvis...")
+
+        # Desregistrar hotkey
+        if self._hotkey_registered and HOTKEY_AVAILABLE and self._hotkey_hwnd:
+            try:
+                win32gui.UnregisterHotKey(self._hotkey_hwnd, HOTKEY_ID)
+                self.logger.info("Hotkey Right Ctrl desregistrado")
+            except Exception:
+                pass
 
         if self.audio_processor:
             try:
